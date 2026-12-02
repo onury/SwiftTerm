@@ -147,6 +147,8 @@ extension FrameViewState {
         textBlinkVisible = true
         notifyUpdateChanges = false
         highlightsAllSearchMatches = false
+        markPattern = nil
+        markColor = nil
         fonts = view.frameFonts()
         cellDimension = view.cellDimension
         viewBounds = view.bounds

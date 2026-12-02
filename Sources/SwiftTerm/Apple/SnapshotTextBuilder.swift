@@ -463,6 +463,7 @@ final class SnapshotTextBuilder {
         let cols = context.cols
         let selectionColumns = context.selection.columns(forRow: absoluteRow)
         var searchMatches = SearchMatchCursor(context.searchMatchColumns(forRow: absoluteRow))
+        var marks = SearchMatchCursor(context.markColumns(forRow: absoluteRow))
         var col = 0
         var builder: TerminalView.ViewLineSegmentBuilder?
 
@@ -561,7 +562,8 @@ final class SnapshotTextBuilder {
 
             let highlight: CellHighlight =
                 isColumnSelected(selectionColumns, column: col, width: width) ? .selection
-                : searchMatches.contains(column: col, width: width) ? .searchMatch : .none
+                : searchMatches.contains(column: col, width: width) ? .searchMatch
+                : marks.contains(column: col, width: width) ? .mark : .none
             let textHidden = attr.style.contains(.invisible) || (!context.textBlinkVisible && attr.style.contains(.blink))
 
             let text: String
@@ -620,7 +622,15 @@ final class SnapshotTextBuilder {
                     if let highlightColors {
                         // The selection and the search matches use the same
                         // key, so the two renderers fill them in one way.
-                        batchAttributes[.selectionBackgroundColor] = highlightColors.fill
+                        if let fill = highlightColors.fill {
+                            batchAttributes[.selectionBackgroundColor] = fill
+                        }
+                        if highlight == .mark, let foreground = highlightColors.foreground {
+                            // A host mark is underlined in its own color, solid.
+                            batchAttributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                            batchAttributes[.underlineColor] = foreground
+                            batchAttributes[SwiftTermUnderlineStyleKey] = Int(UnderlineStyle.single.rawValue)
+                        }
                         if let foreground = highlightColors.foreground {
                             batchAttributes[.foregroundColor] = foreground
                             batchAttributes[SwiftTermShapeColorKey] = foreground
@@ -792,6 +802,7 @@ final class SnapshotTextBuilder {
         let cols = context.cols
         let selectionColumns = context.selection.columns(forRow: absoluteRow)
         var searchMatches = SearchMatchCursor(context.searchMatchColumns(forRow: absoluteRow))
+        var marks = SearchMatchCursor(context.markColumns(forRow: absoluteRow))
         var codes: [UInt8] = []
         codes.reserveCapacity(cols)
         var runs: [PlainRun] = []
@@ -819,7 +830,8 @@ final class SnapshotTextBuilder {
                                              cell: cell, context: context)
             let highlight: CellHighlight =
                 isColumnSelected(selectionColumns, column: col, width: 1) ? .selection
-                : searchMatches.contains(column: col, width: 1) ? .searchMatch : .none
+                : searchMatches.contains(column: col, width: 1) ? .searchMatch
+                : marks.contains(column: col, width: 1) ? .mark : .none
             let textHidden = attribute.style.contains(.invisible) || (!context.textBlinkVisible && attribute.style.contains(.blink))
             codes.append(textHidden || code == 0 ? 0x20 : UInt8(code))
             if let last = runs.indices.last, styleKey == lastStyleKey, hasUrl == lastHasUrl,
@@ -836,6 +848,12 @@ final class SnapshotTextBuilder {
             // The same adjustments `buildAttributedString` makes to a batch.
             if let highlightColors = context.highlightColors(highlight) {
                 style.selectionBackground = highlightColors.fill
+                if highlight == .mark, let foreground = highlightColors.foreground {
+                    // A host mark is underlined in its own color, solid.
+                    style.underline = PlainUnderline(color: .color(foreground),
+                                                     nsStyle: NSUnderlineStyle.single.rawValue,
+                                                     style: .single)
+                }
                 if let foreground = highlightColors.foreground {
                     style.foreground = .color(foreground)
                     style.shapeColor = .color(foreground)

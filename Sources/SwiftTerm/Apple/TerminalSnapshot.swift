@@ -379,6 +379,53 @@ final class TerminalSnapshot {
         }
     }
 
+    /// Computes the columns of the host's marks on the visible rows, by the
+    /// rule `refreshSearchMatches` follows: only when the pattern, the first
+    /// row, the size or a visible row's content changed. Called after it, so
+    /// the rows whose marks changed join `searchMatchChangedRows`. A search
+    /// that runs past its time limit marks nothing, and the next refresh
+    /// tries again.
+    private func refreshMarks (search: SearchService?, pattern: String?, visibleCount: Int,
+                               contentChanged: Bool, lineCrossesEdge: Bool) {
+        guard let search, let pattern, !pattern.isEmpty else {
+            guard markKey != nil || !markRows.isEmpty else { return }
+            markKey = nil
+            applyMarkRows([])
+            return
+        }
+        let key = MarkKey(firstRow: firstRow, cols: cols, rowCount: visibleCount, pattern: pattern,
+                          hiddenRowsGeneration: lineCrossesEdge ? search.generation : nil)
+        guard key != markKey || contentChanged else { return }
+        markKey = key
+        let found = search.visibleMatches(term: pattern, options: SearchOptions(caseSensitive: true, regex: true),
+                                          firstRow: firstRow, rowCount: visibleCount)
+        if found == nil { markKey = nil }
+        applyMarkRows(found ?? [])
+    }
+
+    private func applyMarkRows (_ newRows: [[Range<Int>]]) {
+        let oldRows = markRows
+        markRows = newRows
+        for index in rows.indices {
+            let old = index < oldRows.count ? oldRows[index] : []
+            let new = index < newRows.count ? newRows[index] : []
+            if old != new {
+                rows[index].revision &+= 1
+                searchMatchChangedRows = (searchMatchChangedRows?.lowerBound ?? index)...index
+            }
+        }
+    }
+
+    /// What the stored mark rows were computed from.
+    private struct MarkKey: Equatable {
+        let firstRow: Int
+        let cols: Int
+        let rowCount: Int
+        let pattern: String
+        let hiddenRowsGeneration: Int?
+    }
+    private var markKey: MarkKey?
+
     private var previousStyle: SnapshotStyle?
     private var previousAnsiColors: [Color] = []
     private var previousBidiHostPolicy: BidiHostPolicy?
@@ -444,6 +491,9 @@ final class TerminalSnapshot {
     /// "highlight all matches". Empty when the option is off or there is no
     /// pattern. This is the one copy; the render context reads it from here.
     private(set) var searchMatchRows: [[Range<Int>]] = []
+    /// The columns of the host's marks (`TerminalView.markPattern`), by
+    /// screen row from `firstRow`, as `searchMatchRows` holds the matches.
+    private(set) var markRows: [[Range<Int>]] = []
     /// The screen rows whose search match columns changed in the last
     /// refresh, or nil. Core Graphics draws these rows again.
     private(set) var searchMatchChangedRows: ClosedRange<Int>?
@@ -656,6 +706,9 @@ final class TerminalSnapshot {
         refreshSearchMatches(search: viewState.highlightsAllSearchMatches ? search : nil,
                              visibleCount: visibleCount, contentChanged: anyContentChanged,
                              lineCrossesEdge: lineCrossesEdge)
+        refreshMarks(search: search, pattern: viewState.markPattern,
+                     visibleCount: visibleCount, contentChanged: anyContentChanged,
+                     lineCrossesEdge: lineCrossesEdge)
 
         kitty = SnapshotKitty(renderSnapshot: terminal.kittyGraphicsRenderSnapshot())
 

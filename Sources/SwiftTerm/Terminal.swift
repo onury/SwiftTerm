@@ -9901,6 +9901,18 @@ open class Terminal {
         )
     }
 
+    /// A pattern the host's links are found by, beside URLs and paths: a
+    /// regular expression, matched case-sensitively; `nil` adds none. A
+    /// match under the pointer is a link like an implicit one, and its text
+    /// is what the link request carries (`TerminalView.markPattern` sets it).
+    public var hostLinkPattern: String? {
+        didSet {
+            guard hostLinkPattern != oldValue else { return }
+            hostLinkRegex = hostLinkPattern.flatMap { try? NSRegularExpression(pattern: $0) }
+        }
+    }
+    private var hostLinkRegex: NSRegularExpression?
+
     private func implicitLinkMatch(at position: Position, in buffer: Buffer) -> LinkMatch?
     {
 #if SWIFTTERM_EMBEDDED
@@ -9932,8 +9944,15 @@ open class Terminal {
             return nil
         }
 
-        let matches = Self.ghosttyImplicitLinkMatches(in: lineMap.text, using: regex)
-        for match in matches {
+        // The host's matches join the URL and path ones in order of where
+        // they start; the Ghostty suppression rule is about paths, not them.
+        var matches = Self.ghosttyImplicitLinkMatches(in: lineMap.text, using: regex).map { (match: $0, host: false) }
+        if let hostLinkRegex {
+            let whole = NSRange(location: 0, length: (lineMap.text as NSString).length)
+            matches += hostLinkRegex.matches(in: lineMap.text, range: whole).map { (match: $0, host: true) }
+            matches.sort { $0.match.range.location < $1.match.range.location }
+        }
+        for (match, host) in matches {
             guard match.range.length > 0,
                   let textRange = Range(match.range, in: lineMap.text)
             else {
@@ -9942,7 +9961,8 @@ open class Terminal {
             if textRange.lowerBound > lastTargetIndex {
                 break
             }
-            if textRange.upperBound <= firstTargetIndex || suppressGhosttyLikeMatch(textRange, in: lineMap.text) {
+            if textRange.upperBound <= firstTargetIndex
+                || (!host && suppressGhosttyLikeMatch(textRange, in: lineMap.text)) {
                 continue
             }
 

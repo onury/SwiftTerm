@@ -558,6 +558,10 @@ struct FrameViewState: Sendable {
     /// The view's "highlight all matches" option. The render owner reads the
     /// option only from here.
     let highlightsAllSearchMatches: Bool
+    /// `TerminalView.markPattern` and `markColor`: what the snapshot marks,
+    /// and in what color.
+    let markPattern: String?
+    let markColor: FrameColor?
 
     // What SnapshotRenderContext reads, plus the geometry the frame tick uses
     // to compute its dirty region.
@@ -599,6 +603,8 @@ struct FrameViewState: Sendable {
         textBlinkVisible = view.textBlinkVisible
         notifyUpdateChanges = view.notifyUpdateChanges
         highlightsAllSearchMatches = view.highlightsAllSearchMatches
+        markPattern = view.markColor == nil ? nil : view.markPattern
+        markColor = view.markColor.map { FrameColor($0, view: view) }
 
         fonts = view.frameCaptureCache.fonts(for: view)
         cellDimension = view.cellDimension
@@ -686,6 +692,8 @@ enum CellHighlight {
     case none
     case selection
     case searchMatch
+    /// A cell the host's `markPattern` matched.
+    case mark
 }
 
 struct SnapshotRenderContext {
@@ -743,6 +751,11 @@ struct SnapshotRenderContext {
     let searchMatchFillColor: TTColor?
     /// The text color of a search match; `nil` keeps the cell's own color.
     let searchMatchForegroundColor: TTColor?
+    /// The columns of the host's marks, by screen row from
+    /// `searchMatchFirstRow`; see `TerminalSnapshot.markRows`.
+    let markRows: [[Range<Int>]]
+    /// The text and underline color of a mark; `nil` draws none.
+    let markColor: TTColor?
     let bidiHostPolicy: BidiHostPolicy
     let glyphFallbackProvider: (any TerminalGlyphFallbackProvider)?
     let cols: Int
@@ -758,7 +771,8 @@ struct SnapshotRenderContext {
                   nativeColors: snapshot.nativeColors(for: viewState.appearance),
                   cols: snapshot.cols,
                   searchMatchRows: snapshot.searchMatchRows,
-                  searchMatchFirstRow: snapshot.firstRow)
+                  searchMatchFirstRow: snapshot.firstRow,
+                  markRows: snapshot.markRows)
     }
 
     init (viewState: FrameViewState, style: SnapshotStyle, ansiColors: [Color],
@@ -784,7 +798,8 @@ struct SnapshotRenderContext {
 
     private init (viewState: FrameViewState, style: SnapshotStyle,
                   nativeColors: SnapshotNativeColors, cols: Int,
-                  searchMatchRows: [[Range<Int>]] = [], searchMatchFirstRow: Int = 0) {
+                  searchMatchRows: [[Range<Int>]] = [], searchMatchFirstRow: Int = 0,
+                  markRows: [[Range<Int>]] = []) {
         fonts = viewState.fonts
         cellDimension = viewState.cellDimension
         viewBounds = viewState.viewBounds
@@ -831,6 +846,8 @@ struct SnapshotRenderContext {
         searchMatchForegroundColor = nativeColors.searchMatchForegroundColor
         self.searchMatchRows = searchMatchFillColor == nil ? [] : searchMatchRows
         self.searchMatchFirstRow = searchMatchFirstRow
+        markColor = viewState.markColor?.nativeColor
+        self.markRows = markColor == nil ? [] : markRows
         bidiHostPolicy = viewState.bidiHostPolicy
         glyphFallbackProvider = viewState.glyphFallbackProvider
         self.cols = cols
@@ -851,6 +868,7 @@ struct SnapshotRenderContext {
         identityHasher.combine(linkUnderlineColor?.hash)
         identityHasher.combine(searchMatchFillColor?.hash)
         identityHasher.combine(searchMatchForegroundColor?.hash)
+        identityHasher.combine(markColor?.hash)
         for color in self.ansiColors {
             identityHasher.combine(color.hash)
         }
@@ -864,7 +882,7 @@ struct SnapshotRenderContext {
     /// The colors that a highlighted cell gets in place of its own.
     /// A nil `foreground` keeps the cell's text color.
     @inline(__always)
-    func highlightColors (_ highlight: CellHighlight) -> (fill: TTColor, foreground: TTColor?)? {
+    func highlightColors (_ highlight: CellHighlight) -> (fill: TTColor?, foreground: TTColor?)? {
         switch highlight {
         case .none:
             return nil
@@ -872,7 +890,18 @@ struct SnapshotRenderContext {
             return (selectionFillColor, selectedTextForegroundColor)
         case .searchMatch:
             return searchMatchFillColor.map { ($0, searchMatchForegroundColor) }
+        case .mark:
+            // No fill: a mark is the text's color and its underline.
+            return markColor.map { (nil, $0) }
         }
+    }
+
+    /// The mark columns of the buffer row `absoluteRow`, in ascending order.
+    @inline(__always)
+    func markColumns (forRow absoluteRow: Int) -> [Range<Int>] {
+        let index = absoluteRow - searchMatchFirstRow
+        guard index >= 0, index < markRows.count else { return [] }
+        return markRows[index]
     }
 
     /// The search match columns of the buffer row `absoluteRow`, in ascending

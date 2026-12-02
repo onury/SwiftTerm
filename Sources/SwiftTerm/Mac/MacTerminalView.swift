@@ -1652,6 +1652,34 @@ open class TerminalView: NSView, NSUserInterfaceValidations, TerminalDelegate {
         }
     }
 
+    /// Text the host marks wherever it shows on the visible rows: a regular
+    /// expression, matched case-sensitively, the way "highlight all matches"
+    /// finds a search (across a wrapped line too). A mark is drawn in
+    /// ``markColor`` and underlined, and it is a link: it is detected under
+    /// the pointer as a URL or a path is, so ``linkHighlightMode`` underlines
+    /// it on hover and a click hands the matched text to the link request.
+    /// `nil` (the default) marks nothing. The find bar's highlights and the
+    /// selection draw over a mark.
+    public var markPattern: String? = nil {
+        didSet {
+            guard markPattern != oldValue else { return }
+            withTerminal {
+                $0.hostLinkPattern = markPattern
+                $0.updateFullScreen()
+            }
+            frameDriver?.markDirty()
+        }
+    }
+
+    /// The text and underline color of the cells ``markPattern`` matches;
+    /// `nil` draws no mark (the text stays a link).
+    public var markColor: NSColor? = nil {
+        didSet {
+            withTerminal { $0.updateFullScreen() }
+            frameDriver?.markDirty()
+        }
+    }
+
     func backingScaleFactor () -> CGFloat
     {
         window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
