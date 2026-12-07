@@ -5477,6 +5477,26 @@ extension TerminalView {
         }
     }
 
+    /// The cells of rows of the displayed buffer as ``rowsCells(_:)`` reads
+    /// them, each with its whole attribute (colors and style: dim, inverse,
+    /// bold…), read under the terminal's lock. A program that draws a faint
+    /// suggestion where its prompt is empty draws it dim, and this is how a
+    /// host tells it from text typed there.
+    public func rowsAttributedCells(_ rows: Range<Int>) -> [[(character: String, attribute: Attribute)]] {
+        withTerminal { terminal in
+            let lines = terminal.displayBuffer.lines
+            return rows.compactMap { row in
+                guard row >= 0 && row < lines.count else { return nil }
+                let line = lines[row]
+                return (0..<line.count).map { column in
+                    let cell = line[column]
+                    let character = cell.code == 0 ? (cell.width == 0 ? "" : " ") : String(cell.getCharacter())
+                    return (character, cell.attribute)
+                }
+            }
+        }
+    }
+
     /// The link on a cell of the displayed buffer, its row counted from the
     /// first row of the scrollback: an OSC 8 hyperlink's target, else a URL
     /// or path the terminal spots in the text, whatever the hover mode, read
