@@ -388,6 +388,26 @@ final class SnapshotTextBuilder {
         return SnapshotTextAttributes(result)
     }
 
+    /// `SnapshotRenderContext.highlightColors` for a cell drawn with
+    /// `attribute`: a mark over dim text is the mark's color dimmed towards
+    /// the cell's background, as the cell's own color would be, so text a
+    /// program draws faint (a suggestion in a prompt) stays faint where the
+    /// host marks it.
+    private func highlightColors (_ highlight: CellHighlight, over attribute: Attribute,
+                                  context: SnapshotRenderContext) -> (fill: TTColor?, foreground: TTColor?)?
+    {
+        guard let colors = context.highlightColors(highlight) else { return nil }
+        guard highlight == .mark, attribute.style.contains(.dim), let foreground = colors.foreground else {
+            return colors
+        }
+        var background = attribute.bg
+        if attribute.style.contains(.inverse) {
+            background = attribute.fg == .defaultColor ? .defaultInvertedColor : attribute.fg
+        }
+        let backgroundColor = mapColor(color: background, isFg: false, isBold: false, context: context)
+        return (colors.fill, foreground.dimmedColor(towards: backgroundColor))
+    }
+
     /// The color a cell's background is filled with. Dim and contrast keep
     /// using the opaque color: the text is legible against the color the cell
     /// shows, not against its alpha.
@@ -613,7 +633,7 @@ final class SnapshotTextBuilder {
                 lastUsesShapeColor = usesShapeColor
                 lastGlyphFallbackFont = glyphFallback?.font
                 lastGlyphFallbackPolicy = glyphFallback?.policy
-                let highlightColors = context.highlightColors(highlight)
+                let highlightColors = self.highlightColors(highlight, over: attr, context: context)
                 if highlightColors != nil || textHidden || usesShapeColor || glyphFallback != nil {
                     var batchAttributes = attributes.values
                     if usesShapeColor {
@@ -846,7 +866,7 @@ final class SnapshotTextBuilder {
             lastTextHidden = textHidden
             var style = plainStyle(attribute, withUrl: hasUrl, context: context)
             // The same adjustments `buildAttributedString` makes to a batch.
-            if let highlightColors = context.highlightColors(highlight) {
+            if let highlightColors = highlightColors(highlight, over: attribute, context: context) {
                 style.selectionBackground = highlightColors.fill
                 if highlight == .mark, let foreground = highlightColors.foreground {
                     // A host mark is underlined in its own color, solid.

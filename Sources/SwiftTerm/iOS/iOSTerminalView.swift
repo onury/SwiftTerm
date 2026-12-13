@@ -2066,8 +2066,9 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
         }
     }
 
-    /// The text and underline color of the cells ``markPattern`` matches;
-    /// `nil` draws no mark (the text stays a link).
+    /// The text and underline color of the cells ``markPattern`` matches,
+    /// dimmed where the cell's text is dim; `nil` draws no mark (the text
+    /// stays a link).
     public var markColor: UIColor? = nil {
         didSet {
             withTerminal { $0.updateFullScreen() }

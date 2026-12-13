@@ -1671,8 +1671,9 @@ open class TerminalView: NSView, NSUserInterfaceValidations, TerminalDelegate {
         }
     }
 
-    /// The text and underline color of the cells ``markPattern`` matches;
-    /// `nil` draws no mark (the text stays a link).
+    /// The text and underline color of the cells ``markPattern`` matches,
+    /// dimmed where the cell's text is dim; `nil` draws no mark (the text
+    /// stays a link).
     public var markColor: NSColor? = nil {
         didSet {
             withTerminal { $0.updateFullScreen() }

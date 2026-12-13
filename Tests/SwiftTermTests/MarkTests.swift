@@ -122,6 +122,35 @@ struct MarkTests {
         }
     }
 
+    @Test func aMarkOverDimTextIsDimmedInBothBuilders() {
+        let view = makeView()
+        view.markPattern = Self.pattern
+        view.markColor = Self.markColor
+        // A plain reference, then one in text drawn faint (SGR 2).
+        view.feed(text: "P#26.20 \u{1b}[2mP#3 accepted\u{1b}[0m")
+        let snapshot = TerminalSnapshot()
+        refresh(snapshot, from: view)
+        let dimmed = Self.markColor.dimmedColor(towards: view.nativeBackgroundColor)
+        #expect(!sameColor(dimmed, Self.markColor))
+
+        for (column, expected) in [(0, Self.markColor), (9, dimmed)] {
+            let marked = attributes(snapshot, view: view, row: 0, column: column)
+            #expect(sameColor(marked[.foregroundColor], expected), "column \(column)")
+            #expect(sameColor(marked[.underlineColor], expected), "column \(column)")
+            let run = plainRun(snapshot, view: view, row: 0, column: column)
+            if case .color(let color)? = run?.style.foreground {
+                #expect(sameColor(color, expected), "column \(column)")
+            } else {
+                Issue.record("the plain run at column \(column) has no mark color")
+            }
+            if case .color(let color)? = run?.style.underline?.color {
+                #expect(sameColor(color, expected), "column \(column)")
+            } else {
+                Issue.record("the plain run at column \(column) has no mark underline")
+            }
+        }
+    }
+
     @Test func theFindBarsHighlightDrawsOverAMark() {
         let view = makeView()
         view.markPattern = Self.pattern
