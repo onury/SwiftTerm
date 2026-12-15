@@ -717,6 +717,8 @@ struct MainFrameEffects: Sendable {
     /// Not nil when the "highlight all matches" search was too slow: ask
     /// for a frame after this time, in seconds, to search again.
     var searchRetryDelay: TimeInterval? = nil
+    /// True when the state of a line anchor may have changed.
+    var lineAnchorsChanged = false
 #if os(macOS)
     var scroller: TerminalView.ScrollerState? = nil
     /// The selection the frame shows, so VoiceOver hears of a change to it
@@ -4517,6 +4519,10 @@ extension TerminalView {
         if let changed = effects.rangeChanged {
             terminalDelegate?.rangeChanged(source: self, startY: changed.start,
                                            endY: changed.end)
+        }
+
+        if effects.lineAnchorsChanged {
+            onLineAnchorsChanged?()
         }
 
         if effects.notifyAccessibility {
