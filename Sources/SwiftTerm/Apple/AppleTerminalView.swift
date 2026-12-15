@@ -5457,9 +5457,16 @@ extension TerminalView {
                 // A cell no program wrote (a full-screen program moves the
                 // cursor over blanks rather than writing them) reads as the
                 // blank it shows, not as nothing, so words keep their spaces.
-                return lines[row].translateToString(
-                    trimRight: true, skipNullCellsFollowingWide: true,
+                // A row keeps the cells past the edge of a screen made
+                // narrower, and shows none of them.
+                let line = lines[row]
+                var text = line.translateToString(
+                    trimRight: true, endCol: min(terminal.cols, line.count), skipNullCellsFollowingWide: true,
                     characterProvider: { $0.code == 0 ? " " : $0.getCharacter() })
+                if line.count > terminal.cols {
+                    while text.last == " " { text.removeLast() }
+                }
+                return text
             }
         }
     }
@@ -5476,7 +5483,7 @@ extension TerminalView {
             return rows.compactMap { row in
                 guard row >= 0 && row < lines.count else { return nil }
                 let line = lines[row]
-                return (0..<line.count).map { column in
+                return (0..<min(line.count, terminal.cols)).map { column in
                     let cell = line[column]
                     let character = cell.code == 0 ? (cell.width == 0 ? "" : " ") : String(cell.getCharacter())
                     return (character, cell.attribute.bg)
@@ -5496,7 +5503,7 @@ extension TerminalView {
             return rows.compactMap { row in
                 guard row >= 0 && row < lines.count else { return nil }
                 let line = lines[row]
-                return (0..<line.count).map { column in
+                return (0..<min(line.count, terminal.cols)).map { column in
                     let cell = line[column]
                     let character = cell.code == 0 ? (cell.width == 0 ? "" : " ") : String(cell.getCharacter())
                     return (character, cell.attribute)

@@ -43,19 +43,23 @@ extension LongComputingTests {
         var reveal = ScreenLineReveal(at: 0)
         let step = reveal.next(state(.unknown), at: 0)
         #expect(step == .failed(.positionUnknown))
+        // Nor is one that only the way is known to.
+        var other = ScreenLineReveal(at: 0)
+        let next = other.next(state(.toward(.up)), at: 0)
+        #expect(next == .failed(.positionUnknown))
     }
 
     @Test func twoStepsThatMoveNothingAreTheEnd() {
         var reveal = ScreenLineReveal(at: 0)
-        var step = reveal.next(state(.toward(.up)), at: 0)
+        var step = reveal.next(state(.away(lines: -60, numbered: true)), at: 0)
         #expect(step == .wheel(up: true, steps: 1))
-        step = reveal.next(state(.toward(.up)), at: 0.4)
+        step = reveal.next(state(.away(lines: -60, numbered: true)), at: 0.4)
         #expect(step == .wait)
-        step = reveal.next(state(.toward(.up)), at: 0.5)
+        step = reveal.next(state(.away(lines: -60, numbered: true)), at: 0.5)
         #expect(step == .wheel(up: true, steps: 1))
-        step = reveal.next(state(.toward(.up)), at: 0.9)
+        step = reveal.next(state(.away(lines: -60, numbered: true)), at: 0.9)
         #expect(step == .wait)
-        step = reveal.next(state(.toward(.up)), at: 1.0)
+        step = reveal.next(state(.away(lines: -60, numbered: true)), at: 1.0)
         #expect(step == .failed(.ignored))
         // And that is final.
         step = reveal.next(state(.shown(row: 1)), at: 1.1)

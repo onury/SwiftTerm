@@ -17,15 +17,16 @@
 ///
 /// It goes one way, a bounded way, and gives up early. A line in view is the
 /// answer at once. A line whose distance is known is never looked for farther
-/// than that distance and one screen. A line known to lie one way only is
-/// looked for in steps that leave part of each screen in view, up to the end of
-/// the text, and from there once the other way. A line of which nothing is known is not looked for. What it goes by is
-/// how far the rows moved, never that text changed, so a clock or a spinner is
-/// no progress. When it fails, it scrolls back to where it began.
+/// than that distance and one screen. A line whose distance is not known is not
+/// looked for, though the way to it may be: to page through a long text in
+/// search of it takes the screen from the person for seconds and may still
+/// miss. What it goes by is how far the rows moved, never that text changed, so
+/// a clock or a spinner is no progress. When it fails, it scrolls back to where
+/// it began.
 public struct ScreenLineReveal: Sendable {
     /// Why a line could not be brought into view.
     public enum Reason: Sendable, Equatable {
-        /// Nothing says where the line is. Nothing was sent.
+        /// Nothing says how far the line is. Nothing was sent.
         case positionUnknown
         /// The program took no wheel step: it did not move the way it was asked.
         case ignored
@@ -127,7 +128,6 @@ public struct ScreenLineReveal: Sendable {
     /// frame says.
     private var net = 0
     private var isCorrected = false
-    private var hasTurned = false
     private var idle = 0
     private var hasMoved = false
     private var lastSteps = 0
@@ -229,15 +229,6 @@ public struct ScreenLineReveal: Sendable {
                 } else {
                     idle += 1
                     if let failure { return .failed(failure.reason) }
-                    if idle >= Self.patienceCount, hasMoved, !hasTurned, case .toward = state.line {
-                        // The text ended, and only the way was known: it lies
-                        // the other way after all.
-                        hasTurned = true
-                        idle = 0
-                        lastSteps = 0
-                        up = !flight.up
-                        return advance(state, at: time)
-                    }
                     if idle >= Self.patienceCount { return fail(hasMoved ? .endReached : .ignored, state, at: time) }
                 }
             }
@@ -292,12 +283,10 @@ public struct ScreenLineReveal: Sendable {
             }
             if limit == nil { limit = travelled + abs(lines) * 3 / 2 + 2 * state.rows }
         case .toward(let direction):
-            // After a jump that nothing measured, the way it took is as sure.
-            if let up, up != (direction == .up) {
-                guard hasTurned || state.breaks != began?.breaks else { return fail(.notFound, state, at: time) }
-            } else {
-                up = direction == .up
-            }
+            guard limit != nil else { return fail(.positionUnknown, state, at: time) }
+            // Under way, a step that nothing measured leaves only the way. It
+            // goes on as it went, to the limit the distance set.
+            if up != (direction == .up), state.breaks == began?.breaks { return fail(.notFound, state, at: time) }
         case .unknown:
             guard up != nil else { return fail(.positionUnknown, state, at: time) }
         }
