@@ -18,8 +18,8 @@
 /// It goes one way, a bounded way, and gives up early. A line in view is the
 /// answer at once. A line whose distance is known is never looked for farther
 /// than that distance and one screen. A line known to lie one way only is
-/// looked for in steps that leave part of each screen in view, up to the first
-/// end. A line of which nothing is known is not looked for. What it goes by is
+/// looked for in steps that leave part of each screen in view, up to the end of
+/// the text, and from there once the other way. A line of which nothing is known is not looked for. What it goes by is
 /// how far the rows moved, never that text changed, so a clock or a spinner is
 /// no progress. When it fails, it scrolls back to where it began.
 public struct ScreenLineReveal: Sendable {
@@ -97,8 +97,8 @@ public struct ScreenLineReveal: Sendable {
     /// How long after the last movement a step counts as done.
     static let settling = 0.06
     /// The longest time to look for the line, and to go back.
-    static let longest = 5.0
-    static let longestReturn = 5.0
+    static let longest = 3.5
+    static let longestReturn = longest
     /// How far past the edge of the screen the line is brought, where there is room.
     static let margin = 2
 
@@ -127,6 +127,7 @@ public struct ScreenLineReveal: Sendable {
     /// frame says.
     private var net = 0
     private var isCorrected = false
+    private var hasTurned = false
     private var idle = 0
     private var hasMoved = false
     private var lastSteps = 0
@@ -209,8 +210,10 @@ public struct ScreenLineReveal: Sendable {
             self.flight = flight
             let way = (state.travel - flight.travel) * (flight.up ? -1 : 1)
             if let movedAt = flight.movedAt {
-                let expected = flight.isPage ? Int.max : flight.steps * most
-                guard way >= expected && single != nil || time - movedAt >= Self.settling else { return .wait }
+                var expected = flight.isPage ? Int.max : flight.steps * most
+                var isMeasured = single != nil
+                if flight.isPage, case .moves(let lines) = page { (expected, isMeasured) = (flight.steps * lines, true) }
+                guard way >= expected && isMeasured || time - movedAt >= Self.settling else { return .wait }
                 self.flight = nil
                 idle = 0
                 learn(from: flight, way: way, hasBroken: state.breaks != flight.breaks)
@@ -226,6 +229,15 @@ public struct ScreenLineReveal: Sendable {
                 } else {
                     idle += 1
                     if let failure { return .failed(failure.reason) }
+                    if idle >= Self.patienceCount, hasMoved, !hasTurned, case .toward = state.line {
+                        // The text ended, and only the way was known: it lies
+                        // the other way after all.
+                        hasTurned = true
+                        idle = 0
+                        lastSteps = 0
+                        up = !flight.up
+                        return advance(state, at: time)
+                    }
                     if idle >= Self.patienceCount { return fail(hasMoved ? .endReached : .ignored, state, at: time) }
                 }
             }
@@ -282,7 +294,7 @@ public struct ScreenLineReveal: Sendable {
         case .toward(let direction):
             // After a jump that nothing measured, the way it took is as sure.
             if let up, up != (direction == .up) {
-                guard state.breaks != began?.breaks else { return fail(.notFound, state, at: time) }
+                guard hasTurned || state.breaks != began?.breaks else { return fail(.notFound, state, at: time) }
             } else {
                 up = direction == .up
             }
@@ -297,11 +309,15 @@ public struct ScreenLineReveal: Sendable {
         // Half of what one screen shows is still on the next.
         let region = max(1, state.scrollingRows)
         let stride = max(1, region / 2)
-        if let distance, isNumbered, hasMoved, distance > 2 * region {
+        var ahead = distance ?? Int.max
+        if case .about(let lines) = state.line { ahead = abs(lines) }
+        if hasMoved, ahead > 2 * region {
             switch page {
             case .untried: return .pageKey(up: up, count: 1)
             case .moves(let lines):
-                let count = min(3, (distance - 1) / max(1, lines))
+                // Several at once only over lines that were all seen. Over others
+                // one, where part of each screen is still on the next.
+                let count = isNumbered ? min(5, (ahead - 1) / max(1, lines)) : lines <= region * 3 / 4 ? 1 : 0
                 if count > 0, count * lines <= left { return .pageKey(up: up, count: count) }
             case .useless: break
             }
@@ -339,7 +355,7 @@ public struct ScreenLineReveal: Sendable {
         }
         lastReturn = up
         if case .moves(let lines) = page, abs(off) > 2 * lines {
-            return .pageKey(up: up, count: min(3, abs(off) / lines - 1))
+            return .pageKey(up: up, count: min(8, abs(off) / lines - 1))
         }
         let stride = max(1, state.scrollingRows / 2)
         return .wheel(up: up, steps: steps(for: min(abs(off), stride)))

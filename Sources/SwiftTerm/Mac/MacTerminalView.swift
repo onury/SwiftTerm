@@ -4212,7 +4212,7 @@ open class TerminalView: NSView, NSUserInterfaceValidations, TerminalDelegate {
         let scrollingUp = lines > 0
         let magnitude = abs(lines)
         // Last, as the keys sent in place of reports are input of no direction.
-        defer { if scrollRoute != .localScrollback { renderOwner.screenLines.asked(scrollingUp ? .up : .down) } }
+        defer { if scrollRoute != .localScrollback { renderOwner.screenLines.asked(scrollingUp ? .up : .down, lines: magnitude) } }
 
         if scrollRoute == .mouse {
             let hit = calculateMouseHit(with: event)

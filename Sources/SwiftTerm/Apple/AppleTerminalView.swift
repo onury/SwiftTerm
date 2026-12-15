@@ -5566,7 +5566,7 @@ extension TerminalView {
     public func scrollAsWheel(up: Bool, lines: Int) -> Int {
         guard lines > 0 else { return 0 }
         // Last, as the keys sent in place of reports are input of no direction.
-        defer { renderOwner.screenLines.asked(up ? .up : .down) }
+        defer { renderOwner.screenLines.asked(up ? .up : .down, lines: lines) }
         let mouse = withTerminal { allowMouseReporting && $0.mouseMode != .off }
         if mouse {
             let granted = wheelReportBudget.grant(lines)

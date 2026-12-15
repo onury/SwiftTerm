@@ -155,19 +155,22 @@ final class ScreenLineTracker: Sendable {
 
     /// Notes that a scroll was asked for, up, down, or with nil another input
     /// that may move the screen either way.
-    func asked(_ direction: ScreenLineFollower.Direction?) {
+    func asked(_ direction: ScreenLineFollower.Direction?, lines: Int = 0) {
         state.withLock { state in
             state.askedAt = DispatchTime.now().uptimeNanoseconds
             state.isAsked = direction != nil
-            state.follower.expect(direction)
+            state.follower.expect(direction, lines: lines)
         }
     }
+
+    /// About what a page key asks for: a screen, or the half of one.
+    private var pageLines: Int { state.withLock { $0.read.count / 2 } }
 
     /// Notes what the person typed.
     func typed(_ bytes: [UInt8]) {
         switch bytes {
-        case EscapeSequences.cmdPageUp: asked(.up)
-        case EscapeSequences.cmdPageDown: asked(.down)
+        case EscapeSequences.cmdPageUp: asked(.up, lines: pageLines)
+        case EscapeSequences.cmdPageDown: asked(.down, lines: pageLines)
         default: asked(nil)
         }
     }

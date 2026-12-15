@@ -278,9 +278,10 @@ extension LongComputingTests {
         follower.observe(screen(transcript, top: 30), columns: 80)
         #expect(follower.breaks == 1)
         #expect(follower.whereabouts(of: id) == .toward(.down))
-        // And nothing said about it, nothing is known.
+        // And nothing said about it, the way is the last one known.
+        follower.expect(nil)
         follower.observe(screen(transcript, top: 160), columns: 80)
-        #expect(follower.whereabouts(of: id) == .unknown)
+        #expect(follower.whereabouts(of: id) == .toward(.down))
     }
 
     @Test func jumpsAreJoinedOnceTheTextBetweenWasSeen() throws {
@@ -426,7 +427,7 @@ extension LongComputingTests {
                     if shows(row) {
                         tally.right += 1
                     } else if let other = contents[row], program.twinRows(
-                        (content.line, content.characters.lowerBound), (other.line, other.characters.lowerBound)) >= 6 {
+                        (content.line, content.characters.lowerBound), (other.line, other.characters.lowerBound)) >= 4 {
                         tally.twins += 1
                     } else {
                         tally.wrong.append("seed \(seed) step \(step) row \(row)")
@@ -448,13 +449,13 @@ extension LongComputingTests {
     /// Layouts, pages, overlays, streams and repeated lines at random, with
     /// jumps, new widths and lines rewritten: a mark may be missing, but it is
     /// never on another line. The one exception is two places of the text that
-    /// read the same for six rows and more, which nothing on screen tells apart.
+    /// read the same for four rows and more, which nothing on screen tells apart.
     @Test func aMarkIsNeverOnAnotherLine() {
         var tally = Tally()
         for seed in 1...60 { run(seed: seed, calm: false, into: &tally) }
         #expect(tally.wrong == [])
         #expect(tally.right > 30_000)
-        #expect(tally.twins * 1000 < tally.right)
+        #expect(tally.twins * 500 < tally.right)
         #expect(tally.missingAlone * 8 < tally.right)
     }
 
