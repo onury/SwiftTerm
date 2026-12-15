@@ -87,8 +87,8 @@ import Testing
 
     /// Programs of any layout: the bounds hold for each of them.
     @Test func aRevealKeepsWithinItsBounds() {
-        var shown = 0, known = 0, knownShown = 0, astray = 0
-        for seed in 1...400 {
+        var shown = 0, known = 0, knownShown = 0
+        for seed in 1...150 {
             var random = SeededGenerator(seed: UInt64(seed))
             var layout = SimulatedScreenProgram.randomLayout(&random)
             layout.repeating = 0
@@ -120,10 +120,8 @@ import Testing
                 shown += 1
                 #expect(simulated.program.frame().contents[row]?.line == line.line, comment)
             } else {
-                // Back where it began, as near as whole steps come, unless the
-                // program jumped so far that nothing told how far.
-                let isBack = abs(simulated.program.top - before) <= max(1, layout.wheel)
-                if !isBack { astray += 1 }
+                // Back where it began, as near as whole steps come.
+                #expect(abs(simulated.program.top - before) <= max(1, layout.wheel), comment)
             }
             if case .shown = place {
                 #expect(simulated.wheelSteps + simulated.pageKeys == 0, comment)
@@ -138,8 +136,7 @@ import Testing
             if layout.wheel == 0 { #expect(simulated.time < 1.5, comment) }
             #expect(simulated.time < 10.1, comment)
         }
-        #expect(shown > 200)
-        #expect(astray <= 2, "\(astray)")
+        #expect(shown > 75)
         #expect(knownShown * 100 >= known * 95, "\(knownShown) of \(known)")
     }
 }

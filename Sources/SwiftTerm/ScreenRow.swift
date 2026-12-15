@@ -117,33 +117,57 @@ public struct ScreenRow: Sendable, Equatable {
 
     /// Whether the two rows begin the same and share at least half of what the
     /// one with less shows, in the same columns.
-    func isLike(_ other: ScreenRow) -> Bool { likeness(to: other) != nil }
+    func isLike(_ other: ScreenRow) -> Bool { difference(from: other) != nil }
 
     /// Whether this row may be `other` with something drawn over it, or the
-    /// other way around: they are alike, and differ over some columns. Rows that
-    /// differ in a digit or two are two lines, and nothing is drawn over them.
+    /// other way around: they are alike, and differ over one stretch of columns
+    /// that has next to nothing in common. Rows that differ in a digit or two
+    /// are two lines, and nothing is drawn over them.
     func isDrawnOver(_ other: ScreenRow) -> Bool {
-        likeness(to: other).map { $0 > 3 } ?? false
+        difference(from: other).map { $0.columns.count > 3 && $0.same * 5 <= $0.columns.count } ?? false
     }
 
-    /// Over how many columns two rows that are alike differ.
-    private func likeness(to other: ScreenRow) -> Int? {
+    /// Whether this row may be `other` with something drawn over it and none of
+    /// `rivals`: what is left of it tells them apart.
+    func isDrawnOver(_ other: ScreenRow, notOver rivals: some Sequence<ScreenRow>) -> Bool {
+        guard isDrawnOver(other), let columns = difference(from: other)?.columns else { return false }
+        return !rivals.contains { $0.reads(as: self, outside: columns) }
+    }
+
+    /// Whether two rows are the same but for some columns.
+    private func reads(as other: ScreenRow, outside columns: Range<Int>) -> Bool {
+        for column in 0..<max(cells.count, other.cells.count) where !columns.contains(column) {
+            let mine = column < cells.count ? cells[column] : Self.blank
+            let others = column < other.cells.count ? other.cells[column] : Self.blank
+            if mine != others { return false }
+        }
+        return true
+    }
+
+    /// The columns from the first to the last where two rows that are alike
+    /// differ, and how many cells in between show the same.
+    private func difference(from other: ScreenRow) -> (columns: Range<Int>, same: Int)? {
         let least = min(ink, other.ink)
         guard least > 2, begins(like: other) else { return nil }
         return cells.withUnsafeBufferPointer { a in
             other.cells.withUnsafeBufferPointer { b in
-                var same = 0, first = -1, last = -1
+                var same = 0, sameBefore = 0, sameWithin = 0, first = -1, last = -1
                 for column in 0..<max(a.count, b.count) {
                     let mine = column < a.count ? a[column] : Self.blank
                     let others = column < b.count ? b[column] : Self.blank
                     if mine != others {
-                        if first < 0 { first = column }
+                        if first < 0 {
+                            first = column
+                            sameBefore = same
+                        }
                         last = column
+                        sameWithin = same - sameBefore
                     } else if mine != Self.blank {
                         same += 1
                     }
                 }
-                return same * 2 >= least ? (first < 0 ? 0 : last - first + 1) : nil
+                guard same * 2 >= least else { return nil }
+                return first < 0 ? (0..<0, 0) : (first..<(last + 1), sameWithin)
             }
         }
     }

@@ -202,11 +202,14 @@ final class ScreenLineTracker: Sendable {
         }
     }
 
+    /// Where the screen stands now.
+    var position: ScreenLineFollower.Position { state.withLock { $0.follower.position } }
+
     /// What a reveal of the line goes by, or nil once the line is not kept.
-    func revealState(of line: ScreenLine) -> ScreenLineReveal.State? {
+    func revealState(of line: ScreenLine, since began: ScreenLineFollower.Position) -> ScreenLineReveal.State? {
         state.withLock { state in
             guard state.follower.keeps(line.id) else { return nil }
-            return ScreenLineReveal.State(of: line.id, in: state.follower, rows: state.read.count)
+            return ScreenLineReveal.State(of: line.id, in: state.follower, since: began, rows: state.read.count)
         }
     }
 }
@@ -335,11 +338,13 @@ final class ScreenLineRevealRun {
     private var reveal = ScreenLineReveal(at: ProcessInfo.processInfo.systemUptime)
     private var timer: Timer?
     private var isSending = false
+    private let began: ScreenLineFollower.Position
 
     init(view: TerminalView, line: ScreenLine, completion: @escaping (ScreenLineReveal.Outcome) -> Void) {
         self.view = view
         self.line = line
         self.completion = completion
+        began = view.renderOwner.screenLines.position
     }
 
     func start() {
@@ -357,7 +362,8 @@ final class ScreenLineRevealRun {
     func advance() {
         guard completion != nil, !isSending else { return }
         guard let view else { return finish(.cancelled) }
-        guard view.isShowingAlternateBuffer, let state = view.renderOwner.screenLines.revealState(of: line) else {
+        guard view.isShowingAlternateBuffer,
+              let state = view.renderOwner.screenLines.revealState(of: line, since: began) else {
             return finish(.failed(.screenClosed))
         }
         isSending = true

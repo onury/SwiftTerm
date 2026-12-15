@@ -393,9 +393,10 @@ struct SimulatedReveal {
         var allowance = 6.0
         var frames = 0
         let began = program.top
+        let place = follower.position
         var farthest = 0
         while true {
-            let step = reveal.next(ScreenLineReveal.State(of: id, in: follower, rows: program.layout.rows), at: time)
+            let step = reveal.next(ScreenLineReveal.State(of: id, in: follower, since: place, rows: program.layout.rows), at: time)
             switch step {
             case .shown, .failed:
                 travelled = farthest

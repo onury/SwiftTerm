@@ -148,6 +148,32 @@ struct TerminalViewScreenLinesTests {
         #expect(outcomes.count == 2)
     }
 
+    /// The view gets another width, and the program draws its text wrapped anew.
+    @Test func aNewWidthKeepsTheMark() throws {
+        let (view, program) = make()
+        let words = (0..<400).map { "word\($0 * 7919 % 10007)" }
+        func draw(_ target: TerminalView) {
+            let size = target.terminalDimensions
+            var lines: [String] = [], line = ""
+            for word in words {
+                if line.count + word.count + 1 >= size.cols { lines.append(line); line = "" }
+                line += (line.isEmpty ? "" : " ") + word
+            }
+            var frame = "\u{1b}[?2026h"
+            for row in 0..<size.rows { frame += "\u{1b}[\(row + 1);1H\u{1b}[2K" + (row < size.rows - 1 ? lines[row + 4] : "foot") }
+            target.feed(text: frame + "\u{1b}[?2026l")
+        }
+        _ = program
+        draw(view)
+        let line = try #require(view.keepScreenLine(atViewportRow: 6))
+        let start = try #require(view.screenLineText(of: line)?.text.split(separator: " ").first)
+        let before = view.terminalDimensions
+        view.resize(cols: before.cols - 15, rows: before.rows)
+        draw(view)
+        let row = try #require(view.viewportRow(of: line))
+        #expect(view.visibleRowsText(row..<(row + 1)).first?.split(separator: " ").contains(start) ?? false)
+    }
+
     @Test func leavingTheAlternateScreenEndsFollowing() throws {
         let (view, program) = make()
         let line = try #require(view.keepScreenLine(atViewportRow: 8))

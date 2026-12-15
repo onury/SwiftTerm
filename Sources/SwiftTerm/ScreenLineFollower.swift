@@ -55,6 +55,9 @@ public struct ScreenLineFollower: Sendable {
         /// Out of view by this many lines: negative above, positive below.
         /// `numbered` says that every line on the way there has been seen.
         case away(lines: Int, numbered: Bool)
+        /// Out of view by some lines, reckoned from numbers at another width,
+        /// where the text takes another number of rows.
+        case about(lines: Int)
         /// Out of view in this direction, the distance not known.
         case toward(Direction)
         /// Not shown, and nothing says where it is.
@@ -104,6 +107,14 @@ public struct ScreenLineFollower: Sendable {
         var given = false
     }
 
+    /// A line as it was at one width.
+    private struct Seen: Sendable {
+        var place: Place
+        var columns: Int
+        var text: ScreenRow
+        var start: Int
+    }
+
     private struct Kept: Sendable {
         var row: Int?
         /// The texts the line was seen with, with how often: still being
@@ -114,17 +125,28 @@ public struct ScreenLineFollower: Sendable {
         var start = 0
         var columns: Int?
         var place: Place?
+        /// Where it was at other widths, and how it read there.
+        var others: [Seen] = []
         var stood = false
         /// In how many frames that moved it was seen to stand.
         var standings = 0
         /// How many frames ago it was last shown, while none of them jumped.
         var missed: Int? = nil
+        /// How often the frames had jumped when it was last shown.
+        var jumps = 0
         var surroundings: Surroundings?
         /// The rows around it when it last scrolled, while it stands: a program
         /// may pin a line that scrolled away, and the line itself comes back.
         var scrolledAmong: Surroundings?
         var hasScrolled = false
         var direction: Direction?
+
+        /// The text it was mostly seen with, the last of several.
+        var usualText: ScreenRow {
+            var text = texts[0]
+            for other in texts where other.seen >= text.seen { text = other }
+            return text.row
+        }
     }
 
     private var kept: [ID: Kept] = [:]
@@ -141,6 +163,8 @@ public struct ScreenLineFollower: Sendable {
     private var top = 0
     private var islands: [Int: Island] = [:]
     private var nextIsland = 0
+    /// Islands that took the numbers of another, and how far theirs moved.
+    private var joined: [Int: Place] = [:]
     private var lineCount = 0
     /// The place of each text, and the further ones of a text with several.
     private var places: [UInt64: Place] = [:]
@@ -149,11 +173,34 @@ public struct ScreenLineFollower: Sendable {
     private var repeaters: Set<UInt64> = []
     /// Islands known to lie one above the other.
     private var order: [(upper: Place, lower: Place)] = []
-    /// Places of two islands that show the same text at different widths.
-    private var links: [(Place, Place)] = []
+    /// Places of two islands that show the same text at different widths, and
+    /// how many lines of the second one line of the first takes.
+    private struct Link: Sendable {
+        var first: ClosedRange<Int>
+        var firstIsland: Int
+        var second: ClosedRange<Int>
+        var secondIsland: Int
+        var ratio: Double
+    }
+    private var links: [Link] = []
     /// The frame before and how far its rows went, while the numbers run on.
     private var carried: (rows: [ScreenRow], shift: Int)?
-    private var unlinked: (top: Place, rows: [ScreenRow], motion: [Motion], frames: Int)?
+    /// What was known before the last new width, for as long as the program may
+    /// still be drawing its text for it.
+    private struct Reflow: Sendable {
+        var rows: [ScreenRow]
+        var motion: [Motion]
+        var top: Place
+        var kept: [ID: Kept]
+        var frames = 0
+        /// Whether the program drew its text anew since. What the terminal cut
+        /// or widened before that is not it.
+        var isRedrawn = false
+        var isLinked = false
+    }
+    private var reflow: Reflow?
+    /// How often a frame was placed by what it shows and not by how it moved.
+    private var jumps = 0
     private var expected: Direction?
     private var unasked: Direction?
 
@@ -245,15 +292,14 @@ public struct ScreenLineFollower: Sendable {
     /// ``keep(text:above:below:direction:)``.
     public func text(of id: ID, neighbors count: Int = 4) -> (text: String, above: [String], below: [String])? {
         guard let line = kept[id] else { return nil }
-        var text = line.texts[0]
-        for other in line.texts where other.seen >= text.seen { text = other }
+        let text = line.usualText
         let around: Surroundings
         if let row = line.row {
             around = Surroundings(rows: rows, motion: motion, at: row)
         } else if let surroundings = line.surroundings {
             around = surroundings
         } else {
-            return (text.row.text, [], [])
+            return (text.text, [], [])
         }
         func neighbors(_ indices: some Sequence<Int>) -> [String] {
             var found: [String] = []
@@ -264,7 +310,7 @@ public struct ScreenLineFollower: Sendable {
             }
             return found
         }
-        return (text.row.text,
+        return (text.text,
                 neighbors((0..<around.at).reversed()).reversed(),
                 neighbors((around.at + 1)..<max(around.at + 1, around.rows.count)))
     }
@@ -273,13 +319,22 @@ public struct ScreenLineFollower: Sendable {
     public func whereabouts(of id: ID) -> Whereabouts {
         guard let line = kept[id] else { return .unknown }
         if let row = line.row { return .shown(row: row) }
-        guard let place = line.place, let visible = numberedRows else { return .unknown }
+        guard let last = line.place, let visible = numberedRows else { return .unknown }
+        // At a width it was seen at before, the line has its number of then.
+        let place = last.island == island ? last : line.others.first { $0.place.island == island }?.place ?? last
         if place.island == island {
             let first = top + visible.lowerBound
             let last = top + visible.upperBound
             let lines = place.line < first ? place.line - first : max(0, place.line - last)
             guard lines != 0, let known = islands[island] else { return .unknown }
             return .away(lines: lines, numbered: known.low <= place.line && place.line <= known.high)
+        }
+        if let here = reckon(place, in: island) {
+            let first = top + visible.lowerBound, last = top + visible.upperBound
+            // Close to the screen nothing but the way is sure.
+            if here < first { return .about(lines: min(-1, here - first)) }
+            if here > last { return .about(lines: max(1, here - last)) }
+            return here - first < last - here ? .about(lines: -1) : .about(lines: 1)
         }
         return direction(to: place).map { .toward($0) } ?? .unknown
     }
@@ -293,6 +348,26 @@ public struct ScreenLineFollower: Sendable {
         guard let first = motion.firstIndex(where: { !$0.isApart }),
               let last = motion.lastIndex(where: { !$0.isApart }) else { return nil }
         return first...last
+    }
+
+    /// A frame's place in the program's text, to measure from later.
+    public struct Position: Sendable, Equatable {
+        fileprivate var island: Int
+        fileprivate var line: Int
+    }
+
+    /// Where the last frame stands.
+    public var position: Position { Position(island: island, line: top) }
+
+    /// How many lines later the last frame stands than an earlier one did, or
+    /// nil while nothing says: not before one screen led to the other, or one of
+    /// them was known from before.
+    public func lines(since position: Position) -> Int? {
+        var place = Place(island: position.island, line: position.line)
+        while let join = joined[place.island] {
+            place = Place(island: join.island, line: place.line + join.line)
+        }
+        return place.island == island ? top - place.line : nil
     }
 
     // MARK: Observing
@@ -403,8 +478,7 @@ public struct ScreenLineFollower: Sendable {
         var isSolid: Bool {
             if touchesTop || touchesBottom { return count > 0 }
             // Where it went the way it was asked to, less will do.
-            return count > 1 && strays * (isExpected ? 2 : 3) <= rows
-                && rows * (isExpected ? 3 : 2) >= free
+            return count > 1 && strays * 3 <= rows && rows * (isExpected ? 3 : 2) >= free
         }
     }
 
@@ -615,7 +689,11 @@ public struct ScreenLineFollower: Sendable {
             var standing = 0
             for row in rows.indices where !rows[row].isBlank {
                 let isFound = alignment.anchor[row] >= 0 || alignment.above[row] >= 0 || alignment.below[row] >= 0
-                if isFound || next.indices.contains(row) && (next[row].isBlank || next[row].isGrown(from: rows[row])) {
+                // A row that is blank now was cleared, or left when a scroll was
+                // asked for.
+                let isSame = next.indices.contains(row)
+                    && (next[row].isBlank && expected == nil || next[row].isGrown(from: rows[row]))
+                if isFound || isSame {
                     standing = 0
                 } else if motion[row] == .stands {
                     standing += 1
@@ -626,7 +704,11 @@ public struct ScreenLineFollower: Sendable {
             }
             // Rows that moved, if not surely, did not stand still.
             let loose = groups.filter { !$0.isSolid && !alignment.stands($0) }.map(\.rows).max() ?? 0
-            jumped = gone > 2 && gone > stillScrolling + (still - stillScrolling) / 3
+            // Text that stands is above what changed. What stands below it is
+            // the foot as well, and no sign that the text did.
+            let head = groups.first { $0.isSolid && $0.touchesTop && alignment.stands($0) }
+            let kept = (head?.scrolling ?? 0) + ((head?.moving ?? 0) - (head?.scrolling ?? 0)) / 3
+            jumped = gone > 2 && (expected == nil ? gone > kept : gone >= kept)
                 || loose > max(2, stillScrolling)
         }
         let moved = jumped || main != nil
@@ -696,7 +778,17 @@ public struct ScreenLineFollower: Sendable {
         }
         let before = Surroundings(rows: rows, motion: motion, at: 0)
 
+        if jumped, var old = reflow, !old.isRedrawn {
+            // The text of the new width, drawn over what the terminal had.
+            old.isRedrawn = true
+            old.isLinked = false
+            redraw(next, index, from: old)
+            linkWidths(&stream)
+            locateLost(&stream)
+            return
+        }
         if jumped {
+            jumps += 1
             var way = expected ?? unasked
             for group in groups where group.count == 1 && group.strays == 0 && !alignment.stands(group) {
                 way = group.shift < 0 ? .down : .up
@@ -730,7 +822,9 @@ public struct ScreenLineFollower: Sendable {
             motion = nextMotion
         }
         if moved { expected = nil }
-        if unlinked != nil { linkWidths(&stream) }
+        // What scrolls was drawn by the program.
+        if main != nil, reflow?.isLinked ?? false { reflow = nil }
+        linkWidths(&stream)
 
         for id in kept.keys {
             kept[id]!.missed = jumped ? nil : kept[id]!.missed.map { $0 + 1 }
@@ -862,6 +956,13 @@ public struct ScreenLineFollower: Sendable {
         func isNew(_ to: Int) -> Bool { unique[next[to].key] == nil }
         if let to = fromAbove, to != row || !moved, adjoins || fromAbove == fromBelow, loose < 2, isNew(to),
            next[to].isGrown(from: rows[row]) { return to }
+        // Right beside many rows that all went one way, it went with them if what
+        // is left of it fits no other row as well.
+        for number in [above, below] where number >= 0 && number == main && groups[number].rows >= Self.firm {
+            guard let to = lands(number), to != row, isNew(to),
+                  number == above ? adjoins : alignment.below[row + 1..<rows.count].first == number else { continue }
+            if next[to].isDrawnOver(rows[row], notOver: rows.indices.lazy.filter { $0 != row }.map { rows[$0] }) { return to }
+        }
         guard loose < 2, above >= 0, below >= 0 else { return nil }
         if fromAbove == fromBelow, let to = fromAbove {
             guard isNew(to), next[to].isDrawnOver(rows[row]) else { return nil }
@@ -874,7 +975,7 @@ public struct ScreenLineFollower: Sendable {
         // leaves how it begins, and stays itself where it was drawn.
         if rows.indices.contains(where: { $0 != row && rows[$0].begins(like: rows[row]) }) && motion[row] != .stands { return nil }
         let ends = Set([fromAbove, fromBelow].compactMap { $0 }).filter {
-            !(moved && $0 == row && motion[row] == .scrolls) && next[$0].begins(like: rows[row])
+            !(moved && $0 == row && motion[row] != .stands) && next[$0].begins(like: rows[row])
         }
         guard ends.count == 1, let to = ends.first, isNew(to), next[to].isDrawnOver(rows[row]) else { return nil }
         return to
@@ -897,6 +998,7 @@ public struct ScreenLineFollower: Sendable {
 
     private func settle(_ line: inout Kept, at row: Int) {
         line.row = row
+        line.jumps = jumps
         line.columns = columns
         line.stood = motion[row] == .stands
         if !line.stood {
@@ -908,6 +1010,7 @@ public struct ScreenLineFollower: Sendable {
         }
         line.surroundings = nil
         line.direction = nil
+        line.others.removeAll { $0.columns == columns }
     }
 
     /// Puts a line whose direction the host gave above or below the frame.
@@ -939,12 +1042,16 @@ public struct ScreenLineFollower: Sendable {
                 let isRepeated = repeats(rows[row].key)
                 let (agree, differ) = evidence(for: line, at: row, numbered: false)
                 if line.texts.contains(where: { $0.row == rows[row] }),
-                   agree > (isRepeated ? 2 : 0), agree >= 3 * differ + (isRepeated ? 3 : 0) { return row }
+                   agree > 0, agree >= 3 * differ + (isRepeated || line.jumps != jumps ? Self.firm / 2 : 0) {
+                    return row
+                }
                 if agree > 0, agree >= differ, rows[row].isGrown(from: line.texts.last!.row) { return row }
                 // Both texts were seen on that line, with and without something over it.
                 if !isRepeated, !line.texts.contains(where: { $0.row == rows[row] }),
                    agree > 0, agree >= differ, let known = islands[island], known.reads(rows[row].key, at: place.line) ?? false,
-                   line.texts.contains(where: { known.reads($0.row.key, at: place.line) ?? false }) { return row }
+                   line.texts.contains(where: {
+                       known.reads($0.row.key, at: place.line) ?? false && rows[row].isDrawnOver($0.row)
+                   }) { return row }
                 if agree > 2, differ * 3 <= agree, places[rows[row].key] == nil,
                    !rows.indices.contains(where: { $0 != row && rows[$0].begins(like: line.texts[0].row) }),
                    line.texts.allSatisfy({ rows[row].begins(like: $0.row) }),
@@ -956,7 +1063,9 @@ public struct ScreenLineFollower: Sendable {
             var second = 0
             for row in rows.indices where !rows[row].isBlank {
                 let isSame = line.texts.contains { $0.row == rows[row] }
-                guard isSame || rows[row].isGrown(from: line.texts.last!.row) else { continue }
+                // A word or two may begin any row, above all one that stands.
+                guard isSame || !motion[row].isApart && line.texts.last!.row.ink > 3
+                        && rows[row].isGrown(from: line.texts.last!.row) else { continue }
                 // Around its own number the numbers only repeat what is shown.
                 let isOwn = line.place == Place(island: island, line: top + row)
                 let (agree, differ) = evidence(for: line, at: row, numbered: !isOwn)
@@ -981,8 +1090,16 @@ public struct ScreenLineFollower: Sendable {
                 && !repeats(rows[row].key)
                 && line.texts.contains(where: { $0.row == rows[row] }) { return row }
         }
-        if line.columns != columns { return locateRewrapped(line, &stream) }
-        return nil
+        guard line.columns != columns else { return nil }
+        // A width it was seen at before: it has its number and its text of then.
+        if let seen = line.others.first(where: { $0.columns == columns && $0.place.island == island }) {
+            let row = seen.place.line - top
+            if rows.indices.contains(row), !motion[row].isApart, rows[row] == seen.text, !repeats(seen.text.key) {
+                let (agree, differ) = evidence(around: seen.place, at: row)
+                if agree >= Self.firm + 3 * differ { return row }
+            }
+        }
+        return locateRewrapped(line, &stream)
     }
 
     /// Whether a text is known to stand at several places of the program's
@@ -1007,17 +1124,7 @@ public struct ScreenLineFollower: Sendable {
         func better(_ other: (agree: Int, differ: Int)) -> Bool {
             other.agree - 2 * other.differ > best.agree - 2 * best.differ || best == (0, 0)
         }
-        if numbered, let place = line.place, let known = islands[place.island], !known.lines.isEmpty {
-            var found = (agree: 0, differ: 0)
-            for step in 1...Self.reach {
-                for offset in [-step, step] where rows.indices.contains(row + offset) && !motion[row + offset].isApart {
-                    let key = rows[row + offset].key
-                    guard let isSame = known.reads(key, at: place.line + offset) else { continue }
-                    if !isSame { found.differ += 1 } else if key != 0 && !repeats(key) { found.agree += 1 }
-                }
-            }
-            best = found
-        }
+        if numbered, let place = line.place { best = evidence(around: place, at: row) }
         guard let around = line.surroundings else { return best }
         var found = (agree: 0, differ: 0)
         if around.given {
@@ -1044,6 +1151,20 @@ public struct ScreenLineFollower: Sendable {
             }
         }
         return better(found) ? found : best
+    }
+
+    /// The same for the lines numbered around a place.
+    private func evidence(around place: Place, at row: Int) -> (agree: Int, differ: Int) {
+        guard let known = islands[place.island], !known.lines.isEmpty else { return (0, 0) }
+        var agree = 0, differ = 0
+        for step in 1...Self.reach {
+            for offset in [-step, step] where rows.indices.contains(row + offset) && !motion[row + offset].isApart {
+                let key = rows[row + offset].key
+                guard let isSame = known.reads(key, at: place.line + offset) else { continue }
+                if !isSame { differ += 1 } else if key != 0 && !repeats(key) { agree += 1 }
+            }
+        }
+        return (agree, differ)
     }
 
     // MARK: Numbers
@@ -1178,15 +1299,34 @@ public struct ScreenLineFollower: Sendable {
             if islands[target]!.lines[line + delta] == nil || intoOther { setLine(line + delta, of: target, to: key) }
         }
         islands[source] = nil
+        joined[source] = Place(island: target, line: delta)
         func moved(_ place: Place) -> Place {
             place.island == source ? Place(island: target, line: place.line + delta) : place
         }
         for id in kept.keys { kept[id]!.place = kept[id]!.place.map(moved) }
-        links = links.map { (moved($0.0), moved($0.1)) }
+        for id in kept.keys {
+            for index in kept[id]!.others.indices { kept[id]!.others[index].place = moved(kept[id]!.others[index].place) }
+        }
+        for index in links.indices {
+            if links[index].firstIsland == source {
+                links[index].firstIsland = target
+                links[index].first = (links[index].first.lowerBound + delta)...(links[index].first.upperBound + delta)
+            }
+            if links[index].secondIsland == source {
+                links[index].secondIsland = target
+                links[index].second = (links[index].second.lowerBound + delta)...(links[index].second.upperBound + delta)
+            }
+        }
         order = order.map { (moved($0.upper), moved($0.lower)) }.filter { $0.upper.island != $0.lower.island }
-        if var pending = unlinked {
+        if var pending = reflow {
             pending.top = moved(pending.top)
-            unlinked = pending
+            for id in pending.kept.keys {
+                pending.kept[id]!.place = pending.kept[id]!.place.map(moved)
+                for index in pending.kept[id]!.others.indices {
+                    pending.kept[id]!.others[index].place = moved(pending.kept[id]!.others[index].place)
+                }
+            }
+            reflow = pending
         }
         if intoOther {
             island = target
@@ -1196,11 +1336,6 @@ public struct ScreenLineFollower: Sendable {
 
     /// The way from the frame to a place in another island.
     private func direction(to place: Place) -> Direction? {
-        for (a, b) in links {
-            for (there, here) in [(a, b), (b, a)] where there.island == place.island && here.island == island {
-                if place.line != there.line { return place.line < there.line ? .up : .down }
-            }
-        }
         func reaches(_ from: Int, _ to: Int) -> Bool {
             var seen: Set<Int> = [from], open = [from]
             while let current = open.popLast() {
@@ -1208,12 +1343,12 @@ public struct ScreenLineFollower: Sendable {
                 for step in order where step.upper.island == current {
                     // A line beyond the place the frame was at when it jumped
                     // may have been jumped over.
-                    if current == place.island, place.line > step.upper.line + rows.count { continue }
-                    if step.lower.island == place.island, place.line < step.lower.line { continue }
+                    if let line = reckon(place, in: current), line > step.upper.line + rows.count { continue }
+                    if let line = reckon(place, in: step.lower.island), line < step.lower.line { continue }
                     if seen.insert(step.lower.island).inserted { open.append(step.lower.island) }
                 }
-                for (a, b) in links {
-                    for (one, two) in [(a.island, b.island), (b.island, a.island)]
+                for link in links {
+                    for (one, two) in [(link.firstIsland, link.secondIsland), (link.secondIsland, link.firstIsland)]
                     where one == current && seen.insert(two).inserted { open.append(two) }
                 }
             }
@@ -1221,6 +1356,31 @@ public struct ScreenLineFollower: Sendable {
         }
         let up = reaches(place.island, island), down = reaches(island, place.island)
         return up == down ? nil : (up ? .up : .down)
+    }
+
+    /// About where a place of another width is in an island, by the texts that
+    /// both are known to share.
+    private func reckon(_ place: Place, in island: Int) -> Int? {
+        func shifted(_ line: Int, _ from: ClosedRange<Int>, _ to: ClosedRange<Int>, _ ratio: Double) -> Int {
+            if line < from.lowerBound { return to.lowerBound - Int((Double(from.lowerBound - line) * ratio).rounded(.up)) }
+            if line > from.upperBound { return to.upperBound + Int((Double(line - from.upperBound) * ratio).rounded(.up)) }
+            let part = Double(line - from.lowerBound) / Double(max(1, from.count - 1))
+            return to.lowerBound + Int(part * Double(to.count - 1))
+        }
+        var open = [(place.island, place.line)], seen: Set<Int> = [place.island]
+        while !open.isEmpty {
+            let (current, line) = open.removeFirst()
+            if current == island { return line }
+            for link in links.reversed() {
+                if link.firstIsland == current, seen.insert(link.secondIsland).inserted {
+                    open.append((link.secondIsland, shifted(line, link.first, link.second, link.ratio)))
+                }
+                if link.secondIsland == current, seen.insert(link.firstIsland).inserted {
+                    open.append((link.firstIsland, shifted(line, link.second, link.first, 1 / link.ratio)))
+                }
+            }
+        }
+        return nil
     }
 
     /// Forgets the numbers farthest away once there are too many.
@@ -1268,6 +1428,25 @@ public struct ScreenLineFollower: Sendable {
             for (row, text) in texts.enumerated() where isIncluded(row) { append(text, row: row) }
         }
 
+        /// Where a text stands that is looked for at a place and a little around it.
+        func start(of text: ArraySlice<UInt32>, near place: Int) -> Int? {
+            cells.withUnsafeBufferPointer { cells in
+                text.withUnsafeBufferPointer { text in
+                    for step in 0...48 {
+                        // 0, 1, -1, 2, -2 and so on: what is drawn over a row is
+                        // a few words.
+                        let at = place + (step % 2 == 0 ? -step / 2 : step / 2 + 1)
+                        if at >= 0 && at + text.count <= cells.count && cells[at] == text[0] && begins[at] {
+                            var length = 1
+                            while length < text.count && cells[at + length] == text[length] { length += 1 }
+                            if length == text.count { return at }
+                        }
+                    }
+                    return nil
+                }
+            }
+        }
+
         func starts(of pattern: ArraySlice<UInt32>) -> [Int] {
             guard let first = pattern.first, cells.count >= pattern.count else { return [] }
             var found: [Int] = []
@@ -1285,39 +1464,107 @@ public struct ScreenLineFollower: Sendable {
     }
 
     private mutating func rewrap(_ next: [ScreenRow], _ index: [UInt64: Int], columns width: Int) {
+        var old = Reflow(rows: rows, motion: motion, top: Place(island: island, line: top), kept: kept)
         for id in kept.keys {
             guard let row = kept[id]!.row else { continue }
-            kept[id]!.surroundings = Surroundings(rows: rows, motion: motion, at: row)
-            kept[id]!.row = nil
+            old.kept[id]!.surroundings = Surroundings(rows: rows, motion: motion, at: row)
         }
-        unlinked = (Place(island: island, line: top), rows, motion, 0)
+        // Another width before the program drew anything for the last one.
+        if let reflow, !reflow.isRedrawn {
+            old.rows = reflow.rows
+            old.motion = reflow.motion
+            old.top = reflow.top
+            old.kept.merge(reflow.kept) { $1 }
+        }
         columns = width
-        breaks += 1
-        begin(next, index, motion: Array(repeating: .unknown, count: next.count))
+        redraw(next, index, from: old)
     }
 
-    /// Finds a line of the frame before a new width in this one, so that the
+    /// Begins anew with a frame that shows the text of an earlier one at
+    /// another width.
+    private mutating func redraw(_ next: [ScreenRow], _ index: [UInt64: Int], from old: Reflow) {
+        // What stood by an edge stands there still, its text as long as fits.
+        var seed = Array(repeating: Motion.unknown, count: next.count)
+        var stood: [Int: Int] = [:]
+        for isFoot in [false, true] {
+            var misses = 0, unsure: [(row: Int, to: Int)] = []
+            for step in 0..<min(old.rows.count, next.count) {
+                let row = isFoot ? old.rows.count - 1 - step : step
+                let to = isFoot ? next.count - 1 - step : step
+                let text = old.rows[row]
+                // Of a rule that is drawn twice it was never sure that it stood.
+                // It did if something beyond it does.
+                let mayStand = old.motion[row] == .stands || old.motion[row] != .scrolls && repeats(text.key)
+                guard mayStand, seed[to] == .unknown else { break }
+                let isSame = next[to] == text || next[to].isDrawnOver(text)
+                    || next[to].isGrown(from: text) || text.isGrown(from: next[to])
+                misses = isSame ? 0 : misses + 1
+                if misses > 1 { break }
+                guard isSame else { continue }
+                unsure.append((row, to))
+                guard old.motion[row] == .stands else { continue }
+                for (row, to) in unsure {
+                    stood[row] = to
+                    seed[to] = .stands
+                }
+                unsure = []
+                let before = isFoot ? to + 1 : to - 1
+                if seed.indices.contains(before) { seed[before] = .stands }
+            }
+        }
+        for (id, line) in old.kept where kept[id] != nil { kept[id] = line }
+        var targets: [ID: Int] = [:]
+        for id in kept.keys {
+            guard let row = kept[id]!.row else { continue }
+            if old.kept[id] == nil {
+                kept[id]!.surroundings = Surroundings(rows: rows, motion: motion, at: row)
+            } else if let to = stood[row], !next[to].isBlank,
+                      kept[id]!.texts.contains(where: { $0.row == old.rows[row] }) {
+                targets[id] = to
+            }
+            kept[id]!.row = nil
+        }
+        reflow = old
+        breaks += 1
+        begin(next, index, motion: seed)
+        for (id, row) in targets {
+            guard var line = kept[id] else { continue }
+            show(&line, at: row)
+            kept[id] = line
+        }
+    }
+
+    /// Finds lines of the frame before a new width in this one, so that the
     /// numbers of both are known to run along the same text.
     private mutating func linkWidths(_ stream: inout InkStream?) {
-        guard let old = unlinked else { return }
-        unlinked!.frames += 1
-        if stream == nil { stream = InkStream(rows) }
-        let middle = old.rows.count / 2
-        for row in old.rows.indices.sorted(by: { abs($0 - middle) < abs($1 - middle) })
-        where !old.motion[row].isApart && old.rows[row].ink > 15 {
+        guard let old = reflow else { return }
+        reflow!.frames += 1
+        if old.frames > 8 { reflow = nil }
+        guard !old.isLinked, old.top.island != island else { return }
+        let motion = motion
+        if stream == nil { stream = InkStream(rows, where: { !motion[$0].isApart }) }
+        var pairs: [(from: Int, to: Int)] = []
+        for row in old.rows.indices where !old.motion[row].isApart && old.rows[row].ink > 15 {
             let starts = stream!.starts(of: old.rows[row].cells.filter { $0 != ScreenRow.blank }[...])
-            guard starts.count == 1 else { continue }
-            links.append((Place(island: old.top.island, line: old.top.line + row),
-                          Place(island: island, line: top + stream!.rows[starts[0]])))
-            unlinked = nil
-            return
+            if starts.count == 1 { pairs.append((row, stream!.rows[starts[0]])) }
         }
-        if unlinked!.frames > 8 { unlinked = nil }
+        pairs = Self.inOrder(pairs)
+        guard let first = pairs.first, let last = pairs.last else { return }
+        let span = last.from - first.from
+        links.removeAll {
+            $0.firstIsland == old.top.island && $0.secondIsland == island
+                || $0.secondIsland == old.top.island && $0.firstIsland == island
+        }
+        links.append(Link(
+            first: (old.top.line + first.from)...(old.top.line + last.from), firstIsland: old.top.island,
+            second: (top + first.to)...(top + last.to), secondIsland: island,
+            ratio: span > 7 ? Double(max(1, last.to - first.to)) / Double(span) : 1))
+        reflow?.isLinked = true
     }
 
     /// The visible characters of a line, from its start.
     private func pattern(of line: Kept) -> ArraySlice<UInt32> {
-        line.texts.last!.row.cells.filter { $0 != ScreenRow.blank }.dropFirst(line.start)
+        line.usualText.cells.filter { $0 != ScreenRow.blank }.dropFirst(line.start)
     }
 
     /// Finds a line kept at another width: its characters one after the other,
@@ -1330,7 +1577,9 @@ public struct ScreenLineFollower: Sendable {
         guard let around = line.surroundings else { return nil }
         let pattern = pattern(of: line)
         guard !pattern.isEmpty else { return nil }
-        if stream == nil { stream = InkStream(rows) }
+        // A line of the text is looked for in the text, not among what stands.
+        let motion = motion
+        if stream == nil { stream = InkStream(rows, where: { !motion[$0].isApart }) }
         let frame = stream!
         let starts = frame.starts(of: pattern)
         guard !starts.isEmpty else { return nil }
@@ -1338,45 +1587,67 @@ public struct ScreenLineFollower: Sendable {
             $0 == around.at || around.given || (around.motion[$0].isApart) == line.stood
         })
         guard let own = known.rows.firstIndex(of: around.at).map({ $0 + line.start }) else { return nil }
-        var best: (start: Int, agree: Int, isCut: Bool)?
+        // The rows around the line, each by where its characters begin.
+        var heads: [(row: Int, at: Int)] = []
+        for at in known.rows.indices where at == 0 || known.rows[at - 1] != known.rows[at] { heads.append((known.rows[at], at)) }
+        guard let middle = heads.firstIndex(where: { $0.row == around.at }) else { return nil }
+        let telling = heads.lazy.filter { $0.row != around.at && !repeats(around.rows[$0.row].key) }.count
+        // A word or two, and a line that repeats, stand in many places: the lines
+        // right beside have to agree, and more of them.
+        let isCommon = pattern.count < 16 || repeats(line.usualText.key)
+        var best: (start: Int, agree: Int, differ: Int)?
         var second = 0
         for start in starts {
-            var last = pattern.count - 1
-            while own + last + 1 < known.cells.count, start + last + 1 < frame.cells.count,
-                  known.cells[own + last + 1] == frame.cells[start + last + 1] { last += 1 }
-            var first = 0
-            while own + first > 0, start + first > 0,
-                  known.cells[own + first - 1] == frame.cells[start + first - 1] { first -= 1 }
-            // The rows of the old width that are here whole, but for its own.
-            let low = known.rows[own + first], high = known.rows[min(own + last, known.rows.count - 1)]
-            var agree = 0
-            for row in low...high where row != around.at && !around.rows[row].isBlank && !repeats(around.rows[row].key) {
-                if row == low, own + first > 0, known.rows[own + first - 1] == low { continue }
-                if row == high, own + last + 1 < known.rows.count, known.rows[own + last + 1] == high { continue }
-                agree += 1
+            var agree = 0, differ = 0, isBeside = true
+            for step in [-1, 1] {
+                // How far off the last row was: something drawn over a row adds
+                // characters or takes some.
+                var drift = 0
+                var index = middle + step
+                while heads.indices.contains(index) {
+                    let head = heads[index]
+                    let end = index + 1 < heads.count ? heads[index + 1].at : known.cells.count
+                    let text = known.cells[head.at..<end]
+                    index += step
+                    let expected = start + head.at - own + drift
+                    guard expected >= 0, expected + text.count <= frame.cells.count else { continue }
+                    if let found = frame.start(of: text, near: expected) {
+                        drift += found - expected
+                        if !repeats(around.rows[head.row].key) { agree += 1 }
+                    } else {
+                        differ += 1
+                        if index == middle + 2 * step { isBeside = false }
+                    }
+                }
             }
-            if best == nil || agree > best!.agree {
+            if isCommon && !isBeside { continue }
+            if best == nil || agree - 2 * differ > best!.agree - 2 * best!.differ {
                 second = best?.agree ?? 0
-                best = (start, agree, own + first > 0 && own + last + 1 < known.cells.count)
+                best = (start, agree, differ)
             } else {
                 second = max(second, agree)
             }
         }
         guard let best, best.agree >= 2 * second else { return nil }
-        // Text wrapped again takes another number of rows, so more of them are
-        // asked for, or the better part of what was around the line, up to one
-        // end of it.
-        let others = around.rows.indices.filter { $0 != around.at && !around.rows[$0].isBlank }
-        let needed = around.given ? max(1, min(2, others.count)) : Self.firm
-        guard best.agree >= needed else { return nil }
-        let near = others.filter { (around.motion[$0].isApart) == line.stood }.count
-        guard around.given || best.agree >= 2 * Self.firm || !best.isCut && best.agree * 2 >= near else { return nil }
-        return best.start
+        if around.given { return best.agree >= max(1, min(2, heads.count - 1)) ? best.start : nil }
+        // Fewer will do where they are the better part of what is known.
+        return best.agree >= (isCommon ? Self.firm * 3 / 2 : Self.firm) + 2 * best.differ
+            || !isCommon && best.agree > 2 && best.differ == 0 && best.agree * 2 >= telling ? best.start : nil
     }
 
     /// Takes the text a line has at the new width.
     private mutating func rebase(_ line: inout Kept, at row: Int, _ stream: inout InkStream?) {
         if line.columns == nil, line.texts.contains(where: { $0.row == rows[row] }) { return }
+        if let place = line.place, let columns = line.columns, let text = line.texts.last?.row {
+            line.others.removeAll { $0.columns == columns }
+            line.others.append(Seen(place: place, columns: columns, text: text, start: line.start))
+            if line.others.count > 4 { line.others.removeFirst() }
+        }
+        if let seen = line.others.first(where: { $0.columns == columns && $0.text == rows[row] }) {
+            line.start = seen.start
+            line.texts = [(rows[row], 0)]
+            return
+        }
         guard let start = rewrappedStart(of: line, &stream) else { return }
         line.start = start - stream!.rows.firstIndex(of: row)!
         line.texts = [(rows[row], 0)]

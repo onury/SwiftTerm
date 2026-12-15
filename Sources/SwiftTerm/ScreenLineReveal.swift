@@ -65,11 +65,16 @@ public struct ScreenLineReveal: Sendable {
         /// ``ScreenLineFollower/travel`` and ``ScreenLineFollower/breaks``.
         public var travel: Int
         public var breaks: Int
+        /// How many lines later this frame stands than the one it began with,
+        /// where that is known: ``ScreenLineFollower/lines(since:)``.
+        public var offset: Int?
         /// The rows of the screen, and those that scroll.
         public var rows: Int
         public var scrollingRows: Int
 
-        public init(line: ScreenLineFollower.Whereabouts, travel: Int, breaks: Int, rows: Int, scrollingRows: Int) {
+        public init(line: ScreenLineFollower.Whereabouts, travel: Int, breaks: Int, offset: Int? = nil,
+                    rows: Int, scrollingRows: Int) {
+            self.offset = offset
             self.line = line
             self.travel = travel
             self.breaks = breaks
@@ -77,9 +82,12 @@ public struct ScreenLineReveal: Sendable {
             self.scrollingRows = scrollingRows
         }
 
-        public init(of id: ScreenLineFollower.ID, in follower: ScreenLineFollower, rows: Int) {
+        /// The state for a line of a follower, with the place of the frame that
+        /// the reveal began with.
+        public init(of id: ScreenLineFollower.ID, in follower: ScreenLineFollower,
+                    since began: ScreenLineFollower.Position, rows: Int) {
             self.init(line: follower.whereabouts(of: id), travel: follower.travel, breaks: follower.breaks,
-                      rows: rows, scrollingRows: follower.scrollingRows)
+                      offset: follower.lines(since: began), rows: rows, scrollingRows: follower.scrollingRows)
         }
     }
 
@@ -115,6 +123,9 @@ public struct ScreenLineReveal: Sendable {
     private var up: Bool?
     private var limit: Int?
     private var travelled = 0
+    /// How many lines later it stands than where it began, reckoned where no
+    /// frame says.
+    private var net = 0
     private var isCorrected = false
     private var idle = 0
     private var hasMoved = false
@@ -122,6 +133,8 @@ public struct ScreenLineReveal: Sendable {
     /// The lines that one step alone moves, and the most per step ever seen.
     private var single: Int?
     private var most = 1
+    /// The most steps at once whose movement was seen.
+    private var proven = 1
     private var page = Page.untried
     private var failure: (reason: Reason, at: Double)?
     private var turns = 0
@@ -163,15 +176,18 @@ public struct ScreenLineReveal: Sendable {
         let last = seen ?? began!
         seen = (state.travel, state.breaks)
         let moved = state.travel - last.travel
-        if failure == nil {
-            travelled += abs(moved)
-            if state.breaks != last.breaks, let flight {
-                // Nothing says how far that was: as far as it may have been.
-                var pageLines = state.rows
-                if case .moves(let lines) = page { pageLines = lines }
-                travelled += flight.isPage ? flight.steps * pageLines : max(flight.steps * most, state.scrollingRows)
-            }
+        if failure == nil { travelled += abs(moved) }
+        net += moved
+        if state.breaks != last.breaks, let flight {
+            // Nothing says how far that was: as far as it may have been.
+            var pageLines = state.rows
+            if case .moves(let lines) = page { pageLines = lines }
+            let lines = flight.isPage ? flight.steps * pageLines
+                : flight.steps <= proven && single != nil ? flight.steps * most : max(flight.steps * most, state.scrollingRows)
+            if failure == nil { travelled += lines }
+            net += flight.up ? -lines : lines
         }
+        if let offset = state.offset { net = offset }
 
         if case .shown(let row) = state.line { return .shown(row: row) }
         if let failure, time - failure.at >= Self.longestReturn { return .failed(failure.reason) }
@@ -213,12 +229,14 @@ public struct ScreenLineReveal: Sendable {
         if flight.isPage {
             page = way > 0 && !hasBroken ? .moves((way + flight.steps - 1) / flight.steps) : .useless
         } else if hasBroken {
-            // It went so far that nothing was left to tell how far.
-            most *= 2
-            lastSteps = max(1, flight.steps / 4)
+            // It went so far that nothing was left to tell how far, or the text
+            // repeats too much to tell.
+            if flight.steps > proven || single == nil { most *= 2 }
+            lastSteps = 0
         } else if way > 0, flight.steps > 0 {
             if flight.steps == 1 { single = way }
             most = max(most, (way + flight.steps - 1) / flight.steps)
+            proven = max(proven, flight.steps)
         }
     }
 
@@ -238,9 +256,26 @@ public struct ScreenLineReveal: Sendable {
             }
             up = lines < 0
             if limit == nil { limit = travelled + abs(lines) + state.rows }
+        case .about(let lines):
+            // Only the way is sure, and that it is not much farther.
+            if let up, up != (lines < 0) {
+                // It ought to have passed the line. Half a screen on, it turns.
+                if abs(lines) * 2 >= state.scrollingRows {
+                    guard !isCorrected else { return fail(.notFound, state, at: time) }
+                    isCorrected = true
+                    self.up = lines < 0
+                }
+            } else {
+                up = lines < 0
+            }
+            if limit == nil { limit = travelled + abs(lines) * 3 / 2 + 2 * state.rows }
         case .toward(let direction):
-            if let up, up != (direction == .up) { return fail(.notFound, state, at: time) }
-            up = direction == .up
+            // After a jump that nothing measured, the way it took is as sure.
+            if let up, up != (direction == .up) {
+                guard state.breaks != began?.breaks else { return fail(.notFound, state, at: time) }
+            } else {
+                up = direction == .up
+            }
         case .unknown:
             guard up != nil else { return fail(.positionUnknown, state, at: time) }
         }
@@ -249,9 +284,9 @@ public struct ScreenLineReveal: Sendable {
         let left = limit.map { $0 - travelled } ?? Int.max
         guard left >= most else { return fail(.notFound, state, at: time) }
 
-        // What scrolls out of one screen is still on the next for a third of it.
+        // Half of what one screen shows is still on the next.
         let region = max(1, state.scrollingRows)
-        let stride = max(1, region * 2 / 3)
+        let stride = max(1, region / 2)
         if let distance, isNumbered, hasMoved, distance > 2 * region {
             switch page {
             case .untried: return .pageKey(up: up, count: 1)
@@ -265,11 +300,13 @@ public struct ScreenLineReveal: Sendable {
         return .wheel(up: up, steps: steps(for: wanted))
     }
 
-    /// As many steps as surely go no farther than asked, one at the least, and
-    /// few until it is known how far they go.
+    /// As many steps as go no farther than asked, one at the least: one more each
+    /// time, as a program may scroll farther the more steps come at once.
     private func steps(for lines: Int) -> Int {
         guard hasMoved else { return 1 }
-        return max(1, min(lines / most, lastSteps * 2))
+        var steps = 1
+        while steps <= lastSteps, (steps + 1) * (most + (steps < proven ? 0 : 1)) <= lines { steps += 1 }
+        return steps
     }
 
     private mutating func fail(_ reason: Reason, _ state: State, at time: Double) -> Step {
@@ -281,8 +318,8 @@ public struct ScreenLineReveal: Sendable {
 
     /// The next step back to where it began, as near as whole steps come.
     private mutating func goBack(_ state: State) -> Step {
-        guard let failure, let began else { return .failed(.positionUnknown) }
-        let off = state.travel - began.travel
+        guard let failure else { return .failed(.positionUnknown) }
+        let off = net
         let least = single ?? most
         guard abs(off) * 2 > least else { return .failed(failure.reason) }
         let up = off > 0
@@ -294,7 +331,7 @@ public struct ScreenLineReveal: Sendable {
         if case .moves(let lines) = page, abs(off) > 2 * lines {
             return .pageKey(up: up, count: min(3, abs(off) / lines - 1))
         }
-        let stride = max(1, max(1, state.scrollingRows) * 2 / 3)
+        let stride = max(1, state.scrollingRows / 2)
         return .wheel(up: up, steps: steps(for: min(abs(off), stride)))
     }
 }
