@@ -189,7 +189,17 @@ public struct ScreenLineReveal: Sendable {
         }
         if let offset = state.offset { net = offset }
 
-        if case .shown(let row) = state.line { return .shown(row: row) }
+        if case .shown(let row) = state.line {
+            // Steps that are still landing take the line on to another row, or
+            // past the screen: the answer waits for them.
+            guard var flight, time - flight.sentAt < Self.patience else { return .shown(row: row) }
+            if moved != 0 || state.breaks != last.breaks {
+                flight.movedAt = time
+                self.flight = flight
+            }
+            guard time - (flight.movedAt ?? flight.sentAt) >= Self.settling else { return .wait }
+            return .shown(row: row)
+        }
         if let failure, time - failure.at >= Self.longestReturn { return .failed(failure.reason) }
         if failure == nil, time - startedAt >= Self.longest { return fail(.timedOut, state, at: time) }
 

@@ -23,6 +23,22 @@ extension LongComputingTests {
         }
     }
 
+    /// The line comes into view before the last step has landed: the answer is
+    /// the row it comes to rest on.
+    @Test func theAnswerWaitsForStepsThatAreStillLanding() {
+        var reveal = ScreenLineReveal(at: 0)
+        var step = reveal.next(state(.away(lines: 3, numbered: true)), at: 0)
+        #expect(step == .wheel(up: false, steps: 1))
+        step = reveal.next(state(.shown(row: 19), travel: 3), at: 0.02)
+        #expect(step == .wait)
+        step = reveal.next(state(.shown(row: 18), travel: 4), at: 0.05)
+        #expect(step == .wait)
+        step = reveal.next(state(.shown(row: 18), travel: 4), at: 0.08)
+        #expect(step == .wait)
+        step = reveal.next(state(.shown(row: 18), travel: 4), at: 0.12)
+        #expect(step == .shown(row: 18))
+    }
+
     @Test func aLineOfUnknownPlaceIsNotLookedFor() {
         var reveal = ScreenLineReveal(at: 0)
         let step = reveal.next(state(.unknown), at: 0)
