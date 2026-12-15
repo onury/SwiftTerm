@@ -156,6 +156,8 @@ private struct PendingSynchronizedOutputWatchdogUpdate: Sendable {
 final class TerminalRenderOwner: Sendable {
     let mailbox = TerminalRenderMailbox()
     let synchronizedOutputWatchdog = SynchronizedOutputWatchdog()
+    /// Follows the lines a host keeps on the alternate screen.
+    let screenLines = ScreenLineTracker()
     private let session = Locked<TerminalRenderSession?>(nil)
     private let publishedVisibility = Locked(TerminalVisibility.potentiallyVisible)
     private let renderState = Locked(TerminalRenderState())
@@ -279,6 +281,7 @@ final class TerminalRenderOwner: Sendable {
             if let selectedContent {
                 session.selection.clearIfSelectedContentChanged(from: selectedContent)
             }
+            screenLines.batchParsed(terminal)
             return (
                 active: terminal.synchronizedOutputActive,
                 timeout: terminal.synchronizedOutputTimeoutSeconds,
@@ -296,6 +299,7 @@ final class TerminalRenderOwner: Sendable {
         terminal.terminalLock.withLock {
             terminal.registerUserInput(bytes[...])
         }
+        screenLines.typed(bytes)
     }
 
     func mouseEventBytes(button: Int, release: Bool, motion: Bool, shift: Bool, meta: Bool,

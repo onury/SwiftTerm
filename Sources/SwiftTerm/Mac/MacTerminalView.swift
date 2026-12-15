@@ -1805,6 +1805,7 @@ open class TerminalView: NSView, NSUserInterfaceValidations, TerminalDelegate {
     }
     
     nonisolated open func bufferActivated(source: Terminal) {
+        renderOwner.screenLines.bufferActivated(source)
         eventQueue.post(.bufferActivated)
     }
     
@@ -2586,6 +2587,7 @@ open class TerminalView: NSView, NSUserInterfaceValidations, TerminalDelegate {
     }
 
     public override func keyDown(with event: NSEvent) {
+        cancelReveal()
         keyboardRouter.keyDown(event)
     }
 
@@ -3510,6 +3512,7 @@ open class TerminalView: NSView, NSUserInterfaceValidations, TerminalDelegate {
     }
 
     open override func mouseDown(with event: NSEvent) {
+        cancelReveal()
         didSelectionDrag = false
         previousPressureStage = 0
         forceClickHandledForCurrentPress = false
@@ -3568,6 +3571,7 @@ open class TerminalView: NSView, NSUserInterfaceValidations, TerminalDelegate {
     }
     
     open override func rightMouseDown(with event: NSEvent) {
+        cancelReveal()
         if shouldReportMouseEvent(with: event, when: { $0.sendButtonPress() }) {
             sharedMouseEvent(with: event)
         } else {
@@ -3625,6 +3629,7 @@ open class TerminalView: NSView, NSUserInterfaceValidations, TerminalDelegate {
     }
 
     open override func otherMouseDown(with event: NSEvent) {
+        cancelReveal()
         guard isReportableOtherMouseButton(event) else {
             super.otherMouseDown(with: event)
             return
@@ -4143,6 +4148,7 @@ open class TerminalView: NSView, NSUserInterfaceValidations, TerminalDelegate {
         if event.scrollingDeltaY == 0 {
             return
         }
+        cancelReveal()
         guard let cellHeight = cellDimension?.height, cellHeight > 0 else {
             return
         }
@@ -4205,6 +4211,8 @@ open class TerminalView: NSView, NSUserInterfaceValidations, TerminalDelegate {
         }
         let scrollingUp = lines > 0
         let magnitude = abs(lines)
+        // Last, as the keys sent in place of reports are input of no direction.
+        defer { if scrollRoute != .localScrollback { renderOwner.screenLines.asked(scrollingUp ? .up : .down) } }
 
         if scrollRoute == .mouse {
             let hit = calculateMouseHit(with: event)
@@ -4410,6 +4418,14 @@ open class TerminalView: NSView, NSUserInterfaceValidations, TerminalDelegate {
         eventQueue.post(.bell)
     }
 
+    /// Called on the main thread when the row of a line kept with
+    /// ``keepScreenLine(atViewportRow:)`` may have changed: at most once for
+    /// each frame the program completes, also while the view does not draw.
+    public var onScreenLinesChanged: (() -> Void)?
+
+    /// The reveal of a kept line under way, if any.
+    var screenLineRevealRun: ScreenLineRevealRun?
+
     /// Applies one coalesced event. Main thread.
     func applyTerminalEvent (_ event: TerminalEvent) {
         switch event {
@@ -4426,6 +4442,8 @@ open class TerminalView: NSView, NSUserInterfaceValidations, TerminalDelegate {
             deliverBell()
         case .programStatusChanged:
             terminalDelegate?.programStatusChanged(source: self, records: programStatusRecords)
+        case .screenLinesChanged:
+            screenLinesChanged()
         }
     }
 
