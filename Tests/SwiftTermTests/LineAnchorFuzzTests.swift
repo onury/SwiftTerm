@@ -2,6 +2,7 @@ import Testing
 
 @testable import SwiftTerm
 
+extension LongComputingTests {
 /// Random output over anchored lines. Each line of the model is printed in a
 /// color that is its number, so a row shows which line it is, also when two
 /// lines have the same text. An anchor does not compare colors.
@@ -251,4 +252,5 @@ import Testing
         }
         #expect(live > 15_000)
     }
+}
 }

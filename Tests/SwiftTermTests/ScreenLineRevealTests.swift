@@ -7,6 +7,7 @@ import Testing
 
 @testable import SwiftTerm
 
+extension LongComputingTests {
 @Suite struct ScreenLineRevealTests {
     private typealias State = ScreenLineReveal.State
 
@@ -139,4 +140,5 @@ import Testing
         #expect(shown > 75)
         #expect(knownShown * 100 >= known * 95, "\(knownShown) of \(known)")
     }
+}
 }

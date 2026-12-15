@@ -7,6 +7,7 @@ import Testing
 
 @testable import SwiftTerm
 
+extension LongComputingTests {
 @Suite struct ScreenLineFollowerTests {
     private func rows(_ texts: [String]) -> [ScreenRow] { texts.map { ScreenRow($0) } }
 
@@ -467,4 +468,5 @@ import Testing
         #expect(tally.right > 30_000)
         #expect(tally.missingAlone * 40 < tally.right, "\(tally.missingAlone) missing, \(tally.right) right")
     }
+}
 }
