@@ -840,6 +840,9 @@ open class Terminal {
     /// when the outer parse operation finishes.
     private var parseDepth = 0
 
+    /// True while a parse operation changes the buffers.
+    var isParsing: Bool { parseDepth > 0 }
+
     /// Whether the current parse operation produced a scroll. Multiple
     /// scrolled lines need only one delegate notification.
     private var hasPendingScrollNotification = false
@@ -1399,7 +1402,9 @@ open class Terminal {
 
         let oldCols = normalBuffer.cols
         let dy = normalBuffer.savedY - normalBuffer.y
+        let anchors = lineAnchorsWillResize()
         normalBuffer.resize(newCols: cols, newRows: rows)
+        lineAnchorsDidResize(anchors)
         normalBuffer.savedY = normalBuffer.y + dy
         normalBuffer.setupTabStops(index: oldCols, tabStopWidth: tabStopWidth)
     }
@@ -1415,7 +1420,9 @@ open class Terminal {
             // Correct the savedY cursor to follow changes to y. When the alternate buffer is
             // active, defer this potentially large normal-buffer reflow until it is visible.
             let dy = normalBuffer.savedY - normalBuffer.y
+            let anchors = lineAnchorsWillResize()
             normalBuffer.resize(newCols: newColumns, newRows: newRows)
+            lineAnchorsDidResize(anchors)
             normalBuffer.savedY = normalBuffer.y + dy
         }
         altBuffer.resize (newCols: newColumns, newRows: newRows)
@@ -1429,6 +1436,7 @@ open class Terminal {
         
         if isReset {
             clearProgramStatus()
+            cold.lineAnchors?.willErase(normalBuffer, isWholeScreen: true)
             resetNormalBuffer()
             activateNormalBuffer(clearAlt: false)
             // A full reset also clears the alternate screen, even when it is not
@@ -3938,6 +3946,8 @@ open class Terminal {
         var foregroundOverride: (host: Color, osc: Color)? = nil
         /// As `foregroundOverride`, for OSC 11 and OSC 111.
         var backgroundOverride: (host: Color, osc: Color)? = nil
+        /// The line anchors of the host, nil while there are none.
+        var lineAnchors: LineAnchorStore? = nil
     }
 
     // As `reportedOnly`, this is after the hot fields. Internal, so that
@@ -4822,6 +4832,7 @@ open class Terminal {
     func cmdEraseInLine (_ pars: CsiParameters, _ collect: cstring)
     {
         let p = pars.count == 0 ? 0 : pars [0]
+        if cold.lineAnchors != nil && (p != 0 || buffer.x == 0) { lineAnchorsWillEraseCursorRow() }
         // EL and DECSEL cancel a pending wrap, as xterm and Ghostty.
         buffer.pendingWrap = false
 
@@ -4868,6 +4879,9 @@ open class Terminal {
     func cmdEraseInDisplay (_ pars: CsiParameters, _ collect: cstring)
     {
         let p = pars.count == 0 ? 0 : pars [0]
+        if cold.lineAnchors != nil {
+            lineAnchorsWillErase(isWholeScreen: p == 2 || p == 3 || (p == 0 && buffer.x == 0 && buffer.y == 0))
+        }
         // ED and DECSED cancel a pending wrap, as xterm and Ghostty.
         buffer.pendingWrap = false
         var j: Int
@@ -8112,6 +8126,7 @@ open class Terminal {
             if parseDepth == 0 {
                 deliverPendingScrollNotification()
                 reconcileSynchronizedOutputWatchdog()
+                if cold.lineAnchors != nil { settleLineAnchors() }
             }
             #if DEBUG
             assertCursorInvariant()
@@ -8141,6 +8156,7 @@ open class Terminal {
             if parseDepth == 0 {
                 deliverPendingScrollNotification()
                 reconcileSynchronizedOutputWatchdog()
+                if cold.lineAnchors != nil { settleLineAnchors() }
             }
             #if DEBUG
             assertCursorInvariant()
@@ -9146,6 +9162,7 @@ open class Terminal {
     {
         // Only the normal buffer has scrollback
         normalBuffer.clearScrollback ()
+        if cold.lineAnchors != nil { settleLineAnchors() }
         refresh (startRow: 0, endRow: self.rows - 1)
     }
 
@@ -9153,6 +9170,7 @@ open class Terminal {
     {
         // Only the normal buffer has scrollback, the alt buffer should never have scrollback.
         normalBuffer.changeHistorySize(newScrollback)
+        if cold.lineAnchors != nil { settleLineAnchors() }
 
         // Update the options to reflect the new scrollback size.
         options.scrollback = newScrollback ?? 0
@@ -9202,6 +9220,7 @@ open class Terminal {
         synchronizedOutputActive = false
         synchronizedOutputWatchdogDirty = true
         refresh (startRow: 0, endRow: rows - 1)
+        if cold.lineAnchors != nil { settleLineAnchors() }
         tdel?.synchronizedOutputChanged(source: self, active: false)
         if parseDepth == 0 {
             reconcileSynchronizedOutputWatchdog()

@@ -193,6 +193,12 @@ public final class BufferLine: CustomDebugStringConvertible {
     /// cells that it wrote.
     private var usedStart: Int
 
+    /// The columns that can hold data. Each cell outside them is an unwritten
+    /// blank.
+    var writtenColumns: Range<Int> {
+        usedStart < usedLength ? usedStart..<usedLength : 0..<0
+    }
+
     /// The packed blank stored after ``usedLength``.
     /// This value is valid only when `usedLength < storage.count`.
     private var tailBlankCell = PackedCell()

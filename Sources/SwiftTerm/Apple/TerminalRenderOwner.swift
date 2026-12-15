@@ -704,6 +704,7 @@ final class TerminalRenderOwner: Sendable {
             result.mainEffects.searchRetryDelay = session.snapshot.takeSearchRetryDelay().map {
                 TimeInterval($0) / 1_000_000_000 + 0.02
             }
+            result.mainEffects.lineAnchorsChanged = terminal.takeLineAnchorChanges()
 #if os(macOS)
             result.scroller = scrollerState
             result.mainEffects.selection = selectionState

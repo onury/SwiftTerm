@@ -71,6 +71,14 @@ terminal lock themselves, such as ``inputStateSnapshot()``,
 - ``getCharacter(col:row:)``
 - ``getCharacter(for:)``
 
+### Line Anchors
+
+- ``LineAnchor``
+- ``addLineAnchor(atRow:)``
+- ``removeLineAnchor(_:)``
+- ``row(of:)``
+- ``state(of:)``
+
 ### Resize and Layout
 
 - ``resize(cols:rows:)``

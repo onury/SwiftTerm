@@ -1975,6 +1975,11 @@ open class TerminalView: NSView, NSUserInterfaceValidations, TerminalDelegate {
      */
     public var notifyUpdateChanges = false
 
+    /// Called on the main thread after a frame when the state of a line anchor
+    /// may have changed, at most once for each frame. Ask ``state(of:)`` for
+    /// the new state. See ``addLineAnchor(atRow:)``.
+    public var onLineAnchorsChanged: (() -> Void)? = nil
+
     func updateDebugDisplay()
     {
         debug?.update()

@@ -320,6 +320,11 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
      */
     public var notifyUpdateChanges = false
 
+    /// Called on the main thread after a frame when the state of a line anchor
+    /// may have changed, at most once for each frame. Ask ``state(of:)`` for
+    /// the new state. See ``addLineAnchor(atRow:)``.
+    public var onLineAnchorsChanged: (() -> Void)? = nil
+
     /// If true, the caret view will show different shapes depending on the focus
     /// otherwise, it will behave like it is focused
     public var caretViewTracksFocus: Bool {
