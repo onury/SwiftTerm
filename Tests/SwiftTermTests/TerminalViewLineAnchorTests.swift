@@ -16,6 +16,15 @@ struct TerminalViewLineAnchorTests {
         return view
     }
 
+    /// A host that waits for the program's answer may scroll half a screen at
+    /// once; any other is held to the wheel's own pace.
+    @Test func wheelStepsGoAtOnceOnlyWhenAskedTo() {
+        let view = TerminalView(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
+        view.feed(text: "\u{1b}[?1049h\u{1b}[?1000h\u{1b}[?1006h")
+        #expect(view.scrollAsWheel(up: true, lines: 40, isPaced: false) == 40)
+        #expect(view.scrollAsWheel(up: true, lines: 40) < 40)
+    }
+
     @Test func aRowReadsToTheEdgeOfANarrowerScreen() {
         let view = TerminalView(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
         view.feed(text: "\u{1b}[?1049h\u{1b}[3;1H" + String(repeating: "abcdefgh", count: 8))

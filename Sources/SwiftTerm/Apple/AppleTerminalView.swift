@@ -5567,12 +5567,15 @@ extension TerminalView {
     /// once, a hundred a second), so a host cannot flood the program; the
     /// return says how many went. A host uses it to bring a line back into
     /// view in a screen a program owns, where the scrollback cannot reach.
+    ///
+    /// - Parameter isPaced: Pass `false` to send all of them at once, for a
+    ///   host that waits for the program's answer before it asks for more.
     @discardableResult
-    public func scrollAsWheel(up: Bool, lines: Int) -> Int {
+    public func scrollAsWheel(up: Bool, lines: Int, isPaced: Bool = true) -> Int {
         guard lines > 0 else { return 0 }
         let mouse = withTerminal { allowMouseReporting && $0.mouseMode != .off }
         if mouse {
-            let granted = wheelReportBudget.grant(lines)
+            let granted = isPaced ? wheelReportBudget.grant(lines) : lines
             let cellHeight = Int(cellDimension.height.rounded())
             withTerminal { terminal in
                 let flags = terminal.encodeButton(button: up ? 4 : 5, release: false, shift: false, meta: false, control: false)
@@ -5584,7 +5587,7 @@ extension TerminalView {
             return granted
         } else if withTerminal({ $0.isDisplayBufferAlternate }) {
             guard withTerminal({ $0.alternateScrollMode }) else { return 0 }
-            let granted = wheelReportBudget.grant(lines)
+            let granted = isPaced ? wheelReportBudget.grant(lines) : lines
             for _ in 0..<granted { up ? sendKeyUp() : sendKeyDown() }
             return granted
         } else if up {
