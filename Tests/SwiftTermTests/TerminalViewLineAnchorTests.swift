@@ -16,6 +16,18 @@ struct TerminalViewLineAnchorTests {
         return view
     }
 
+    @Test func aRowReadsToTheEdgeOfANarrowerScreen() {
+        let view = TerminalView(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
+        view.feed(text: "\u{1b}[?1049h\u{1b}[3;1H" + String(repeating: "abcdefgh", count: 8))
+        view.setFrameSize(CGSize(width: 320, height: 400))
+        let columns = view.terminalDimensions.cols
+        #expect(columns < 64)
+        view.feed(text: "\u{1b}[3;1Hshort\u{1b}[K")
+        #expect(view.rowsText(2..<3) == ["short"])
+        #expect(view.rowsCells(2..<3).first?.count == columns)
+        #expect(view.rowsAttributedCells(2..<3).first?.count == columns)
+    }
+
     @Test func scrollPlacesTheLineOnTheScreen() throws {
         let view = makeView()
         let anchor = try #require(view.addLineAnchor(atRow: 20))

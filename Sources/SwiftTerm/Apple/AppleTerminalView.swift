@@ -1650,7 +1650,6 @@ extension TerminalView {
 
     @MainActor
     func configureFeedSender() {
-        configureScreenLines()
         let owner = renderOwner
         let signal = frameSignal
         let diagnosticsState = diagnosticsState
@@ -2727,7 +2726,6 @@ extension TerminalView {
         // set the renderers keep showing the last frame on purpose.
         guard !active else { return }
         source.terminalLock.preconditionLocked()
-        renderOwner.screenLines.frameCompleted(source)
         let displayBuffer = source.displayBuffer
         let position: Double
         if source.isDisplayBufferAlternate || displayBuffer.yDisp <= 0 {
@@ -5572,8 +5570,6 @@ extension TerminalView {
     @discardableResult
     public func scrollAsWheel(up: Bool, lines: Int) -> Int {
         guard lines > 0 else { return 0 }
-        // Last, as the keys sent in place of reports are input of no direction.
-        defer { renderOwner.screenLines.asked(up ? .up : .down, lines: lines) }
         let mouse = withTerminal { allowMouseReporting && $0.mouseMode != .off }
         if mouse {
             let granted = wheelReportBudget.grant(lines)

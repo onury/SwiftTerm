@@ -2137,7 +2137,6 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
     var lineLeading: CGFloat = 0
     
     nonisolated open func bufferActivated(source: Terminal) {
-        renderOwner.screenLines.bufferActivated(source)
         eventQueue.post(.bufferActivated)
     }
     
@@ -3843,11 +3842,6 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
         eventQueue.post(.bell)
     }
 
-    /// Called on the main thread when the row of a line kept with
-    /// ``keepScreenLine(atViewportRow:)`` may have changed: at most once for
-    /// each frame the program completes, also while the view does not draw.
-    public var onScreenLinesChanged: (() -> Void)?
-
     /// Applies one coalesced event. Main thread.
     func applyTerminalEvent (_ event: TerminalEvent) {
         switch event {
@@ -3862,8 +3856,6 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
             deliverBell()
         case .programStatusChanged:
             terminalDelegate?.programStatusChanged(source: self, records: programStatusRecords)
-        case .screenLinesChanged:
-            screenLinesChanged()
         }
     }
 
