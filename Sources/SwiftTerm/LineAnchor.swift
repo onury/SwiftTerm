@@ -95,8 +95,17 @@ public final class LineAnchor {
     /// The screen when the anchor was last live. A copy that was there then, and
     /// did not change, is a different line.
     var screenAtLoss: LineAnchorStore.Screen?
-    /// The number of rows of output that are still searched for the line.
+    /// How many more rows of output are searched for the line: as many as the
+    /// buffer holds, after which a line that has not come back is not looked
+    /// for any more.
     var rowsToSearch = 0
+    /// How many more rows drawn over in place, with nothing scrolled, are
+    /// searched: ten screens. A program that prints its output again fills
+    /// one screen in place at most before it scrolls; one that redraws its
+    /// screen, a progress display, would otherwise keep the search going in
+    /// every batch for as long as the buffer has rows.
+    var redrawnRowsToSearch = 0
+    static func redrawnRows(in buffer: Buffer) -> Int { buffer.rows * 10 }
 
     init(line: BufferLine, row: Int, text: [LineGlyph], mark: Int) {
         self.line = line
@@ -203,6 +212,18 @@ final class LineAnchorStore {
                 return 0
             }
             return LineAnchorStore.row(of: lastAbove.line, near: top - 1, in: buffer).map { $0 + 1 } ?? 0
+        }
+
+        /// How many rows of the screen now differ from this one's, where the
+        /// screen stands where it stood: the rows output drew over in place.
+        func changedRows(in buffer: Buffer) -> Int {
+            let lines = buffer.lines
+            guard buffer.yBase == top else { return 0 }
+            var changed = max(lines.count - lineCount, 0)
+            for (index, row) in rows.enumerated() where top + index < lines.count {
+                if lines[top + index] !== row.line || !row.isUnchanged { changed += 1 }
+            }
+            return changed
         }
 
         /// Whether `line` was on this screen with the contents that it has now.
@@ -406,6 +427,7 @@ final class LineAnchorStore {
         guard !anchors.isEmpty else { return }
 
         let unchangedEnd = wasReset || isResize ? 0 : screen.endOfRowsAbove(in: buffer)
+        let drawnOver = anchors.contains { $0.loss != nil } ? screen.changedRows(in: buffer) : 0
         let onScreen = LazyText(buffer, from: min(screen.top, buffer.yBase) - Self.neighborRows)
         var searched: [LineAnchor] = []
         for anchor in anchors {
@@ -416,13 +438,20 @@ final class LineAnchorStore {
                     check(anchor, in: buffer, unchangedEnd: unchangedEnd, onScreen: onScreen)
                 }
             } else if !isResize {
-                // Output that scrolled away since the last search.
+                // The output since the last search: the rows that scrolled
+                // away, or with none, the screen it was drawn over.
                 let scrolled = max(buffer.yBase - unchangedEnd, 0)
-                anchor.rowsToSearch = max(anchor.rowsToSearch - scrolled, 0)
+                if scrolled > 0 {
+                    anchor.rowsToSearch = max(anchor.rowsToSearch - scrolled, 0)
+                } else {
+                    anchor.redrawnRowsToSearch = max(anchor.redrawnRowsToSearch - drawnOver, 0)
+                    if anchor.redrawnRowsToSearch == 0 { anchor.rowsToSearch = 0 }
+                }
             }
             if anchor.loss != nil {
                 if isCleared || wasReset {
                     anchor.rowsToSearch = buffer.lines.maxLength
+                    anchor.redrawnRowsToSearch = LineAnchor.redrawnRows(in: buffer)
                 }
                 if anchor.rowsToSearch > 0 {
                     searched.append(anchor)
@@ -475,6 +504,7 @@ final class LineAnchorStore {
         anchor.screenAtLoss = screen
         // Nothing prints again a line that only scrolled away.
         anchor.rowsToSearch = reason == .trimmed ? 0 : buffer.lines.maxLength
+        anchor.redrawnRowsToSearch = LineAnchor.redrawnRows(in: buffer)
         if reason == .trimmed {
             anchor.repeats = true
         }
