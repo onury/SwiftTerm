@@ -301,6 +301,33 @@ import Testing
         #expect(text(terminal, of: kept) == "line 9 has its own number")
     }
 
+    /// A program that draws over its screen in place, a progress display, is
+    /// output too: a line it wrote over is looked for again as long as the
+    /// buffer has rows, and not in every batch after that.
+    @Test func aLineDrawnOverInPlaceIsLookedForOnlySoLong() throws {
+        let terminal = makeTerminal()
+        feed(terminal, lines(1...12))
+        let drawnOver = try anchor(terminal, on: "line 9 ")
+        let row = try #require(terminal.row(of: drawnOver))
+        let screenRow = row - terminal.normalBuffer.yBase + 1
+        func drawOver(_ text: String) { terminal.feed(text: "\(esc)[\(screenRow);1H\(esc)[2K\(text)") }
+
+        // Drawn over, and back at once: found again.
+        drawOver("47% done")
+        #expect(terminal.state(of: drawnOver) == .lost(.replaced))
+        drawOver(lines(9...9)[0])
+        #expect(terminal.row(of: drawnOver) == row)
+
+        // Drawn over for longer than the buffer has rows, one batch at a
+        // time: then nothing is looked for any more.
+        drawOver("48% done")
+        #expect(terminal.state(of: drawnOver) == .lost(.replaced))
+        for percent in 0..<(terminal.normalBuffer.lines.maxLength + 1) {
+            drawOver("\(percent % 100)% done")
+        }
+        #expect(drawnOver.rowsToSearch == 0)
+    }
+
     @Test func identicalLinesAreToldApartByTheirNeighbors() throws {
         let terminal = makeTerminal()
         let transcript = lines(1...6) + ["same"] + lines(7...14) + ["same"] + lines(15...22)
