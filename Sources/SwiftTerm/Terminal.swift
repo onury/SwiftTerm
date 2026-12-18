@@ -9965,15 +9965,35 @@ open class Terminal {
 
         // The host's matches join the URL and path ones in order of where
         // they start; the Ghostty suppression rule is about paths, not them.
-        var matches = Self.ghosttyImplicitLinkMatches(in: lineMap.text, using: regex).map { (match: $0, host: false) }
+        var matches = Self.ghosttyImplicitLinkMatches(in: lineMap.text, using: regex).map { (range: $0.range, host: false) }
         if let hostLinkRegex {
-            let whole = NSRange(location: 0, length: (lineMap.text as NSString).length)
-            matches += hostLinkRegex.matches(in: lineMap.text, range: whole).map { (match: $0, host: true) }
-            matches.sort { $0.match.range.location < $1.match.range.location }
+            let string = lineMap.text as NSString
+            let whole = NSRange(location: 0, length: string.length)
+            let hosts = hostLinkRegex.matches(in: lineMap.text, range: whole).map(\.range)
+            // A path may hold spaces, so one that ends a sentence can run on
+            // into a host's link after it ("run a/b.sh. P#1.4"). The path ends
+            // before a host's link that stands as a word of its own; one
+            // inside a path's word ("plans/P#4.2.md") is the path's.
+            let words = hosts.map(\.location).filter { $0 > 0 && string.character(at: $0 - 1) == 32 }
+            var next = 0
+            for index in matches.indices {
+                let range = matches[index].range
+                while next < words.count && words[next] <= range.location {
+                    next += 1
+                }
+                guard next < words.count, words[next] < NSMaxRange(range) else { continue }
+                var end = words[next]
+                while end > range.location && string.character(at: end - 1) == 32 {
+                    end -= 1
+                }
+                matches[index].range.length = end - range.location
+            }
+            matches += hosts.map { (range: $0, host: true) }
+            matches.sort { $0.range.location < $1.range.location }
         }
-        for (match, host) in matches {
-            guard match.range.length > 0,
-                  let textRange = Range(match.range, in: lineMap.text)
+        for (range, host) in matches {
+            guard range.length > 0,
+                  let textRange = Range(range, in: lineMap.text)
             else {
                 continue
             }

@@ -184,5 +184,24 @@ struct MarkTests {
         terminal.hostLinkPattern = nil
         #expect(terminal.link(at: .buffer(Position(col: 9, row: 0)), mode: .explicitAndImplicit) == nil)
     }
+
+    /// A path may hold spaces, so one that ends a sentence ran on into the
+    /// host's link after it, and took the click on both.
+    @Test func aPathEndsWhereTheHostsLinkAfterItStarts() {
+        let quiet = Quiet()
+        let terminal = Terminal(delegate: quiet, options: TerminalOptions(cols: 60, rows: 4))
+        terminal.hostLinkPattern = Self.pattern
+        let link = { (col: Int, row: Int) in
+            terminal.link(at: .buffer(Position(col: col, row: row)), mode: .explicitAndImplicit)
+        }
+        terminal.feed(text: "run scripts/install.sh. P#1.4 stays\r\nplans/P#4.2.md and P#4.2")
+        #expect(link(6, 0) == "scripts/install.sh.")
+        #expect(link(23, 0) == nil, "the space between them is neither's")
+        for column in 24..<29 {
+            #expect(link(column, 0) == "P#1.4", "column \(column)")
+        }
+        #expect(link(8, 1) == "plans/P#4.2.md", "inside a path's word it is the path's")
+        #expect(link(20, 1) == "P#4.2")
+    }
 }
 #endif
